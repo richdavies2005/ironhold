@@ -2,13 +2,15 @@
 @font-face { font-family: Digits; src: url('@fontsource/jacquard-12/files/jacquard-12-latin-400-normal.woff2') format('woff2'); unicode-range: U+30-39; size-adjust: 125%; }
 :root { --ink:#120d14; --panel:#231c26; --raise:#3a2f3b; --edge:#a08a6c; --text:#f6ead2; --soft:#cbb99d; --gold:#e8b04a; }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body { display: grid; grid-template-rows: 1fr auto; background: var(--ink); color: var(--text); font: 17px/1.35 Digits, 'Pixelify Sans', sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-text-size-adjust: 100%; }
+html, body { height: 100%; height: 100dvh; margin: 0; }
+/* iOS can report a Home Screen app as shorter than the screen. */
+@media (display-mode: standalone) { html, body { height: 100vh; } }
+body { display: grid; grid-template-rows: minmax(210px, 1fr) minmax(0, auto); background: var(--ink); color: var(--text); font: 17px/1.35 Digits, 'Pixelify Sans', sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-text-size-adjust: 100%; }
 #view { width: 100%; height: 100%; min-height: 0; display: block; image-rendering: pixelated; touch-action: none; cursor: grab; grid-area: 1/1; }
 header { grid-area: 1/1; align-self: start; padding: calc(env(safe-area-inset-top) + 12px) 16px 0; pointer-events: none; text-shadow: 2px 2px 0 var(--ink), -1px 0 0 var(--ink), 0 -1px 0 var(--ink); }
 h1 { font: 400 36px/1 'Jacquard 12', serif; margin: 0; }
 header p { font: 400 23px/1 'Jacquard 12', serif; margin: 2px 0 0; color: #ffd98a; }
-#panel { background: var(--panel); border-top: 3px solid var(--edge); box-shadow: 0 -3px 0 var(--ink); padding: 14px 16px calc(env(safe-area-inset-bottom) + 12px); }
+#panel { overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border-top: 3px solid var(--edge); box-shadow: 0 -3px 0 var(--ink); padding: 14px 16px calc(env(safe-area-inset-bottom) + 12px); }
 #panel > * { max-width: 520px; margin-inline: auto; }
 section { display: grid; gap: 10px; }
 section p.tip { padding: 10px 12px; background: var(--raise); border: 2px solid var(--edge); color: var(--text); }
@@ -36,7 +38,7 @@ h2 { font: 400 28px/1 'Jacquard 12', serif; margin: 4px 0 0; }
 .done { min-height: 54px; display: grid; place-items: center; background: #2f5d43; border: 2px solid var(--ink); color: var(--text); font: 400 28px/1 'Jacquard 12', serif; }
 ul { list-style: none; margin: 0; padding: 0; font: 400 26px/1 'Jacquard 12', serif; }
 li { display: grid; align-items: center; gap: 10px; min-height: 34px; }
-.gains li { grid-template-columns: 1fr 60px 90px; }
+.gains li { grid-template-columns: 1fr 80px 90px; }
 .gains li > :not(:first-child), .stats li > :last-child { text-align: right; }
 .xp { color: var(--soft); }
 .stats li { grid-template-columns: 104px 1fr 34px; }
@@ -44,3 +46,17 @@ li { display: grid; align-items: center; gap: 10px; min-height: 34px; }
 .bar b { display: block; height: 100%; background: var(--gold); }
 .debug { margin: 10px auto 0; color: var(--soft); }
 .debug button { min-height: 32px; font: inherit; }
+nav button { font-size: 23px; padding: 4px 2px; }
+.icon { image-rendering: pixelated; flex: none; }
+.xp { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.stock { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 4px; }
+.stock li { display: flex; gap: 6px; min-height: 36px; }
+.stock b { display: block; font: 400 23px/.9 'Jacquard 12', serif; }
+small { display: block; font: 14px/1.1 Digits, 'Pixelify Sans', sans-serif; color: var(--soft); }
+.cost { grid-template-columns: repeat(3, 1fr); }
+.lack b { color: #ff9a80; }
+.plots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.plots button { font-size: 21px; min-height: 52px; }
+.plots small { margin-top: 3px; }
+.plots .can { border-color: var(--gold); }
+.plots .can small { color: var(--gold); }

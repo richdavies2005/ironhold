@@ -93,7 +93,7 @@ describe('saves', () => {
   it('survives a round trip', () => expect(parseSave(JSON.stringify(good))).toEqual(good));
   it('rejects bad files', () => {
     const e = good.log[0];
-    for (const bad of ['', 'null', '[]', '{}', JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, target: 0 }),
+    for (const bad of ['', 'null', '[]', '{}', JSON.stringify({ ...good, version: 3 }), JSON.stringify({ ...good, target: 0 }),
       JSON.stringify({ ...good, log: [e, e] }), JSON.stringify({ ...good, log: [{ ...e, groups: ['<b>'] }] }), JSON.stringify({ ...good, log: [null] })]) {
       expect(() => parseSave(bad)).toThrow(BadSave);
     }

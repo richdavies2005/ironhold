@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { flat, mesh } from './lowpoly';
 
+/** What to look at: a centre, how much must fit on screen, and how steeply to look down. */
+export interface Shot { x: number; y: number; z: number; w: number; h: number; pitch: number }
+
 /** CSS pixels per game pixel. */
 const PIXEL = 2.5;
 
 const POST = /* glsl */`
-uniform sampler2D tColor, tDepth; uniform vec2 res; uniform float near, far, time, aspectShift, inkFar;
+uniform sampler2D tColor, tDepth; uniform vec2 res; uniform float near, far, time, aspectShift, inkFar, hazeFrom;
 uniform vec3 s0, s1, s2, s3, s4, ink; varying vec2 vUv;
 float lin(vec2 uv){ float z = texture2D(tDepth, uv).x * 2. - 1.; return 2.*near*far/(far+near-z*(far-near)); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
@@ -22,10 +25,13 @@ vec3 sky(vec2 px){
 void main(){
   vec2 px = floor(vUv*res), uv = (px+.5)/res, o = 1./res;
   float d = lin(uv);
-  float n = min(min(lin(uv+vec2(o.x,0)),lin(uv-vec2(o.x,0))),min(lin(uv+vec2(0,o.y)),lin(uv-vec2(0,o.y))));
+  float r = lin(uv+vec2(o.x,0.)), l = lin(uv-vec2(o.x,0.)), t = lin(uv+vec2(0.,o.y)), b = lin(uv-vec2(0.,o.y));
+  float n = min(min(r,l),min(t,b));
+  // 1/depth is straight across any flat surface, however steeply it recedes, so only real edges bend it.
+  float bend = max(1./r + 1./l, 1./t + 1./b) - 2./d;
   vec3 c = d > far*.98 ? sky(px) : texture2D(tColor, uv).rgb;
-  if (d <= far*.98) c = mix(c, s1, smoothstep(16., 46., d)*.8);
-  if (n < inkFar && d - n > .16 + n*.012) c = ink;
+  if (d <= far*.98) c = mix(c, s1, smoothstep(hazeFrom, hazeFrom + 30., d)*.8);
+  if (n < inkFar && bend*d*n > .16 + n*.012) c = ink;
   gl_FragColor = vec4(c, 1.);
   #include <colorspace_fragment>
 }`;
@@ -49,7 +55,7 @@ export class Stage {
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
       fragmentShader: POST, depthTest: false, depthWrite: false,
       uniforms: { tColor: { value: this.target.texture }, tDepth: { value: this.target.depthTexture }, res: { value: new THREE.Vector2() },
-        near: { value: 1 }, far: { value: 80 }, time: { value: 0 }, inkFar: { value: 20 }, aspectShift: { value: 4.2 },
+        near: { value: 1 }, far: { value: 80 }, time: { value: 0 }, inkFar: { value: 20 }, hazeFrom: { value: 16 }, aspectShift: { value: 4.2 },
         s0: col('#1d5a72'), s1: col('#2f8294'), s2: col('#62abab'), s3: col('#f0b98a'), s4: col('#ffe6bd'), ink: col('#120d14') },
     });
     this.quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.post));
@@ -104,10 +110,22 @@ export class Stage {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Fits a shot into the part of the canvas that isn't under the notch or title. Insets are in CSS pixels. */
+  frame(s: Shot, top: number, bottom: number) {
+    const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const usable = Math.max(.35, 1 - (top + bottom) / h);
+    const dist = Math.max(s.h / 2 / (tan * usable), s.w / 2 / (tan * (w / h)));
+    this.camera.position.set(s.x, s.y + Math.sin(s.pitch) * dist, s.z + Math.cos(s.pitch) * dist);
+    this.camera.lookAt(s.x, s.y, s.z);
+    this.camera.setViewOffset(w, h, 0, -(top - bottom) / 2, w, h);
+    // Only the subject gets ink lines; the forest behind stays soft.
+    this.post.uniforms.inkFar.value = dist + Math.max(3.5, s.h * .75);
+    this.post.uniforms.hazeFrom.value = dist + 3;
+  }
+
   render(time: number) {
     this.post.uniforms.time.value = time;
-    // Only the subject gets ink lines; the forest behind stays soft.
-    this.post.uniforms.inkFar.value = this.camera.position.length() + 3.5;
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);

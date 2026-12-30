@@ -1,3 +1,5 @@
+import { emptyHold, type Hold } from './hold';
+
 /** The rules of Ironhold. Pure functions: every screen is worked out from the save and the current time. */
 
 export const MUSCLES = ['chest', 'back', 'shoulders', 'arms', 'legs', 'core'] as const;
@@ -9,13 +11,14 @@ export type HeroKind = 'bram' | 'tuck';
 /** `day` is fixed when you check in, so travelling between time zones never rewrites history. */
 export interface Session { t: number; day: string; groups: Group[] }
 export interface Save {
-  version: 1;
+  version: 2;
   hero: HeroKind;
   /** Sessions a week you're aiming for. */
   target: number;
   createdAt: number;
   backedUpAt: number | null;
   log: Session[];
+  hold: Hold;
 }
 
 export const MAX_LEVEL = 50;
@@ -41,7 +44,7 @@ export function weekKey(day: string): string {
 }
 
 export const newSave = (hero: HeroKind, target: number, now: number): Save =>
-  ({ version: 1, hero, target, createdAt: now, backedUpAt: null, log: [] });
+  ({ version: 2, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold() });
 
 export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === dayKey(now));
 

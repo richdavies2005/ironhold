@@ -1,0 +1,74 @@
+import * as THREE from 'three';
+import { BUILDINGS, type BuildingId } from '../game/hold';
+import { campfire, makeBuilding, type Building } from './buildings';
+import { dispose, flat, mesh } from './lowpoly';
+import type { Shot } from './stage';
+
+const SCALE = .62;
+const SPOTS: Record<Exclude<BuildingId, 'walls'>, [x: number, z: number, turn: number]> = {
+  hall: [0, -4.5, 0], forge: [-2.9, -1.5, .3], lumber: [2.9, -1.5, -.3], quarry: [-2.9, 2.6, .35], kitchen: [2.7, 2.6, -.35],
+};
+
+/** The whole base. Buildings are only rebuilt when their tier or trophies change. */
+export class HoldScene {
+  readonly root = new THREE.Group();
+  private built = new Map<BuildingId, { key: string; b: Building; pop: number }>();
+  private fire = campfire();
+
+  constructor() {
+    const dirt = flat('#8a7049');
+    const yard = mesh(new THREE.CylinderGeometry(1.9, 2, .05, 11), dirt, 0, .01, .4);
+    const path = mesh(new THREE.BoxGeometry(1.3, .05, 6), dirt, 0, .005, 4);
+    yard.castShadow = path.castShadow = false;
+    this.fire.root.position.set(0, .03, .2);
+    this.root.add(yard, path, this.fire.root);
+  }
+
+  update(tiers: Record<BuildingId, number>, trophyCount: number, celebrate?: BuildingId) {
+    for (const id of BUILDINGS) {
+      const key = `${tiers[id]} ${id === 'hall' ? trophyCount : ''}`, old = this.built.get(id);
+      if (old?.key === key) continue;
+      if (old) dispose(old.b.root);
+      const b = makeBuilding(id, tiers[id], trophyCount);
+      if (id !== 'walls') {
+        const [x, z, turn] = SPOTS[id];
+        b.root.position.set(x, 0, z); b.root.rotation.y = turn; b.root.scale.setScalar(SCALE);
+      }
+      b.root.userData.id = id;
+      this.root.add(b.root);
+      this.built.set(id, { key, b, pop: id === celebrate ? 1 : 0 });
+    }
+  }
+
+  animate(time: number, dt: number) {
+    this.fire.animate(time);
+    for (const [id, e] of this.built) {
+      e.b.animate(time);
+      if (!e.pop) continue;
+      e.pop = Math.max(0, e.pop - dt * 1.6);
+      // Drops in short and wide, then springs up to height.
+      const s = id === 'walls' ? 1 : SCALE, k = Math.sin(e.pop * 9) * e.pop * .3;
+      e.b.root.scale.set(s * (1 + k), s * (1 - k), s * (1 + k));
+    }
+  }
+
+  shot(id: BuildingId | null): Shot {
+    if (!id || id === 'walls') return { x: 0, y: .3, z: -.3, w: 11.9, h: 10.2, pitch: .72 };
+    const [x, z] = SPOTS[id];
+    return { x, y: 1, z, w: 4.6, h: 3.9, pitch: z > 0 ? .72 : .5 };
+  }
+
+  /** The building under a tap, or failing that the nearest one within a thumb's width. */
+  pick(ray: THREE.Raycaster, tap: THREE.Vector2, camera: THREE.Camera, width: number, height: number): BuildingId | null {
+    for (const hit of ray.intersectObject(this.root, true)) {
+      for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (o.userData.id) return o.userData.id;
+    }
+    let best: BuildingId | null = null, reach = 48;
+    for (const id of Object.keys(SPOTS) as (keyof typeof SPOTS)[]) {
+      const p = this.root.localToWorld(new THREE.Vector3(SPOTS[id][0], .4, SPOTS[id][1])).project(camera);
+      const px = Math.hypot((p.x - tap.x) * width / 2, (p.y - tap.y) * height / 2);
+      if (px < reach) { reach = px; best = id; }
+    }
+    return best;
+  }
+}

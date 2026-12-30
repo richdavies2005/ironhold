@@ -1,14 +1,17 @@
 import '@fontsource/jacquard-12';
 import '@fontsource/pixelify-sans';
 import './style.css';
+import * as h from './game/hold';
 import * as r from './game/rules';
 import { exportSave, load, parseSave, store } from './save';
 import { buildHero, type Hero, type Physique } from './scene/hero';
 import { clamp, dispose, mix } from './scene/lowpoly';
-import { Stage } from './scene/stage';
+import * as THREE from 'three';
+import { HoldScene } from './scene/holdscene';
+import { Stage, type Shot } from './scene/stage';
 import * as ui from './ui/screens';
 
-type Screen = 'welcome' | 'home' | 'checkin' | 'reward' | 'stats' | 'settings' | 'confirm';
+type Screen = 'welcome' | 'home' | 'checkin' | 'reward' | 'stats' | 'settings' | 'confirm' | 'hold' | 'building';
 
 // ?debug plays a separate save, with a button to skip days.
 const debug = new URLSearchParams(location.search).has('debug');
@@ -36,6 +39,7 @@ let draft: { hero: r.HeroKind; target: number } = { hero: 'bram', target: 3 };
 let ticked = new Set<r.Group>();
 let lastReward: r.Reward | null = null;
 let incoming: r.Save | null = null;
+let chosen: h.BuildingId | null = null;
 
 // Hero
 
@@ -44,16 +48,17 @@ const bodyOf = (s: r.Save | null): Physique => {
   return Object.fromEntries(r.GROUPS.map(g => [g, r.sizeFor(r.levelFor(xp[g]))])) as Physique;
 };
 let hero: Hero | undefined, shown = '';
+const holdScene = new HoldScene();
+stage.scene.add(holdScene.root);
+const atHold = () => screen === 'hold' || screen === 'building';
 let turn = 0, flex = 0, flexUntil = 0, punch = 0, growing = 0;
 
 function showHero(kind: r.HeroKind, body: Physique) {
   const id = kind + JSON.stringify(body);
   if (id === shown) return;
   shown = id;
-  const facing = hero?.root.rotation.y ?? 0;
   if (hero) dispose(hero.root);
   hero = buildHero(kind, body);
-  hero.root.rotation.y = facing;
   stage.scene.add(hero.root);
 }
 const syncHero = () => { clearInterval(growing); showHero(save?.hero ?? draft.hero, bodyOf(save)); };
@@ -82,22 +87,27 @@ function draw() {
     reward: () => ui.reward(lastReward!),
     stats: () => ui.stats(save!),
     settings: () => ui.settings(save!, message),
+    hold: () => ui.hold(save!, t),
+    building: () => ui.building(save!, chosen!),
     confirm: () => ui.confirmRestore(incoming!),
   };
-  const tabs = ['home', 'stats', 'settings'].includes(screen);
+  const tabs = ['home', 'hold', 'stats', 'settings'].includes(screen);
   const notice = message && screen !== 'settings' ? `<p class="notice" role="alert">${message}</p>` : '';
   panel.innerHTML = notice + body[screen]() + (tabs ? ui.nav(screen) : '')
     + (debug ? `<p class="debug">${r.dayKey(t)} <button type="button" data-act="skip">Skip a day</button></p>` : '');
-  panel.dataset.screen = screen;
+  panel.scrollTop = 0;
+  if (save && atHold()) holdScene.update(save.hold.tiers, h.trophies(save));
   const kind = save?.hero ?? draft.hero;
-  caption.textContent = save ? `${ui.HERO_NAMES[kind]}, might ${r.might(r.xpTotals(save.log))}` : ui.HERO_NAMES[kind];
+  caption.textContent = atHold() ? 'The hold' : save ? `${ui.HERO_NAMES[kind]}, might ${r.might(r.xpTotals(save.log))}` : ui.HERO_NAMES[kind];
   statusSeen = status();
 }
-/** What the home screen depends on besides taps: the day turning over and the undo window closing. */
-const status = () => save ? `${r.dayKey(now())} ${r.canUndo(save, now())}` : '';
+/** What screens depend on besides taps: a new day, the undo window closing, and production. */
+const status = () => save ? `${r.dayKey(now())} ${h.canUndoCheckIn(save, now())} ${h.total(h.pending(save, now()))}` : '';
 let statusSeen = '';
 
-function go(next: Screen) { screen = next; message = ''; draw(); }
+function go(next: Screen) {
+  const was = atHold();
+  screen = next; if (was !== atHold()) turn = 0; message = ''; draw(); }
 
 function commit(next: r.Save): boolean {
   save = next;
@@ -125,7 +135,15 @@ const actions: Record<string, () => void> = {
     screen = 'reward'; draw();
   },
   home() { go('home'); },
-  undo() { message = ''; commit(r.undo(save!, now())); syncHero(); draw(); },
+  collect() { message = ''; commit(h.collect(save!, now())); draw(); },
+  build() {
+    const before = save!, after = h.build(before, chosen!, now());
+    message = '';
+    if (after !== before) { commit(after); holdScene.update(after.hold.tiers, h.trophies(after), chosen!); }
+    draw();
+  },
+  leave() { chosen = null; go('hold'); },
+  undo() { message = ''; if (h.canUndoCheckIn(save!, now())) commit(r.undo(save!, now())); syncHero(); draw(); },
   async export() {
     const t = now(), stamped = { ...save!, backedUpAt: t };
     if (!await exportSave(stamped, r.dayKey(t))) return;
@@ -145,9 +163,10 @@ const actions: Record<string, () => void> = {
 panel.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b) return;
-  const { act, tab, hero: kind, target, group } = b.dataset;
+  const { act, tab, hero: kind, target, group, building } = b.dataset;
   if (act) return actions[act]();
   if (tab) return go(tab as Screen);
+  if (building) { chosen = building as h.BuildingId; return go('building'); }
   if (group) {
     // Updated in place so the buttons don't lose focus.
     const g = group as r.Group, on = !ticked.delete(g);
@@ -175,19 +194,36 @@ addEventListener('storage', e => {
   try { save = load(localStorage, KEY).save; } catch { return; }
   screen = save ? 'home' : 'welcome'; syncHero(); draw();
 });
-const tick = () => { if (screen === 'home' && status() !== statusSeen) draw(); };
+const tick = () => { if ((screen === 'home' || screen === 'hold') && status() !== statusSeen) draw(); };
 setInterval(tick, 5000);
 document.addEventListener('visibilitychange', tick);
 
 // View
 
-let dragX: number | null = null;
-canvas.addEventListener('pointerdown', e => { dragX = e.clientX; canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener('pointermove', e => { if (dragX !== null) { turn += (e.clientX - dragX) * .01; dragX = e.clientX; } });
-for (const ev of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(ev, () => { dragX = null; });
-new ResizeObserver(() => stage.resize()).observe(canvas);
+let dragX: number | null = null, dragged = 0;
+canvas.addEventListener('pointerdown', e => { dragX = e.clientX; dragged = 0; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (dragX === null) return;
+  const dx = e.clientX - dragX;
+  dragX = e.clientX; dragged += Math.abs(dx); turn += dx * .01;
+  if (atHold()) turn = clamp(turn, -.6, .6); // any further and the trees get in the way
+});
+canvas.addEventListener('pointerup', e => {
+  dragX = null;
+  if (dragged > 6 || !atHold()) return;
+  const box = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+  const tap = new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2);
+  ray.setFromCamera(tap, stage.camera);
+  const hit = holdScene.pick(ray, tap, stage.camera, box.width, box.height);
+  if (hit) { chosen = hit; go('building'); }
+});
+canvas.addEventListener('pointercancel', () => { dragX = null; });
+// The title's top padding includes the notch, which CSS knows and we don't.
+const fit = () => { stage.resize(); topInset = parseFloat(getComputedStyle($('header')).paddingTop) || 12; };
+new ResizeObserver(fit).observe(canvas);
 
-let last = 0;
+let last = 0, spin = 0, wasHold = false, topInset = 12;
+const shot: Shot = { x: 0, y: 3.12, z: 0, w: 4.9, h: 6.6, pitch: 0 };
 function frame(ms: number) {
   requestAnimationFrame(frame);
   if (!hero || ms - last < 30) return; // ~30fps suits the style and saves battery
@@ -195,16 +231,28 @@ function frame(ms: number) {
   flex = clamp(flex + (ms < flexUntil ? dt : -dt) * 4);
   punch = Math.max(0, punch - dt * 5);
   hero.animate(ms / 1000, flex * flex * (3 - 2 * flex));
-  hero.root.scale.set(1 + punch * .05, 1 + punch * .025, 1 + punch * .05);
-  hero.root.rotation.y = mix(hero.root.rotation.y, turn, .3);
-  // Narrow screens need the camera further back to keep the arms in frame.
-  const fit = Math.max(1, .78 / stage.camera.aspect);
-  stage.camera.position.set(0, 3.2, (12.4 + flex * 2.2) * fit);
-  stage.camera.lookAt(-.12, 3.12, 0);
+  const hold = atHold(), k = hold ? .42 : 1;
+  holdScene.root.visible = hold;
+  if (hold) holdScene.animate(ms / 1000, dt);
+  hero.root.scale.set(k * (1 + punch * .05), k * (1 + punch * .025), k * (1 + punch * .05));
+  spin = hold === wasHold ? mix(spin, turn, .3) : turn;
+  // In the hold the hero stands by the fire and turns with everything else.
+  holdScene.root.rotation.y = spin;
+  hero.root.rotation.y = hold ? spin + .35 : spin;
+  if (hold) hero.root.position.set(.95, .04, 1).applyAxisAngle(THREE.Object3D.DEFAULT_UP, spin); else hero.root.position.set(0, 0, 0);
+
+  let want: Shot = hold ? holdScene.shot(screen === 'building' ? chosen : null)
+    : { x: 0, y: 3.12, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3, pitch: 0 };
+  if (hold) { const p = new THREE.Vector3(want.x, want.y, want.z).applyAxisAngle(THREE.Object3D.DEFAULT_UP, spin); want = { ...want, x: p.x, z: p.z }; }
+  // Glide between shots, but cut when switching between hero and hold.
+  const pace = hold === wasHold ? .22 : 1;
+  for (const key of Object.keys(shot) as (keyof Shot)[]) shot[key] = mix(shot[key], want[key], pace);
+  wasHold = hold;
+  stage.frame(shot, topInset + (hold ? 34 : 6), 10);
   stage.render(ms / 1000);
 }
 
 if (import.meta.env.PROD) void navigator.serviceWorker?.register('./sw.js', { updateViaCache: 'none' }).catch(() => undefined);
 
-syncHero(); draw(); stage.resize();
+syncHero(); draw(); fit();
 requestAnimationFrame(frame);

@@ -1,4 +1,7 @@
-import { GROUPS, MAX_LEVEL, backupDue, canUndo, levelFor, levelProgress, sessionsThisWeek, trainedToday, xpTotals,
+import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, perDay, total, trophies,
+  type BuildingId, type Material, type Stock } from '../game/hold';
+import { icon } from './icons';
+import { GROUPS, MAX_LEVEL, backupDue, levelFor, levelProgress, sessionsThisWeek, trainedToday, xpTotals,
   type Group, type HeroKind, type Reward, type Save } from '../game/rules';
 
 export const HERO_NAMES: Record<HeroKind, string> = { bram: 'Bram', tuck: 'Tuck' };
@@ -27,7 +30,7 @@ export function home(s: Save, now: number) {
   return `<section>
     <div class="week"><span>${line}</span><span class="pips" aria-hidden="true">${pips}</span></div>
     ${done ? '<p class="done">Trained today. Rest up.</p>' : act('train', 'I trained', 'big')}
-    ${canUndo(s, now) ? act('undo', 'Undo check-in', 'link') : ''}
+    ${canUndoCheckIn(s, now) ? act('undo', 'Undo check-in', 'link') : ''}
     ${backupDue(s, now) ? act('export', 'Time to back up your save', 'link') : ''}</section>`;
 }
 
@@ -39,7 +42,7 @@ export const checkin = (ticked: ReadonlySet<Group>) => `<section>
 export const reward = (r: Reward) => `<section>
   ${r.targetMet ? '<h2 class="gold">Weekly target met</h2>' : ''}
   ${r.balanced ? '<p>You hit every muscle group this week. Bonus for all six.</p>' : ''}
-  <ul class="gains">${r.gains.map(g => `<li><span>${GROUP_NAMES[g.group]}</span><span class="xp">+${g.xp}</span>
+  <ul class="gains">${r.gains.map(g => `<li><span>${GROUP_NAMES[g.group]}</span><span class="xp">${icon(MATERIAL_FOR[g.group])}+${g.xp}</span>
     <span class="${g.to > g.from ? 'gold' : ''}">${g.to > g.from ? `${g.from} to ${g.to}` : `Level ${g.to}`}</span></li>`).join('')}</ul>
   ${act('home', 'Continue', 'big')}</section>`;
 
@@ -62,5 +65,47 @@ export const confirmRestore = (s: Save) => `<section>
   <p>${HERO_NAMES[s.hero]}, ${s.log.length} ${s.log.length === 1 ? 'session' : 'sessions'}${s.log.length ? `, last on ${s.log.at(-1)!.day}` : ''}. It replaces the progress on this device.</p>
   <div class="row split">${act('cancel', 'Cancel')}${act('restore', 'Restore', 'big')}</div></section>`;
 
-export const nav = (current: string) => `<nav>${(['home', 'stats', 'settings'] as const).map(t =>
-  toggle('tab', t, { home: 'Hero', stats: 'Stats', settings: 'Settings' }[t], t === current)).join('')}</nav>`;
+export const nav = (current: string) => `<nav>${(['home', 'hold', 'stats', 'settings'] as const).map(t =>
+  toggle('tab', t, { home: 'Hero', hold: 'Hold', stats: 'Stats', settings: 'Settings' }[t], t === current)).join('')}</nav>`;
+
+export const BUILDING_NAMES: Record<BuildingId, string> =
+  { forge: 'Forge', lumber: 'Sawmill', quarry: 'Quarry', kitchen: 'Kitchen', hall: 'Trophy hall', walls: 'Walls' };
+const MATERIAL_NAMES: Record<Material, string> =
+  { iron: 'Iron', timber: 'Timber', crystal: 'Crystal', ember: 'Ember', stone: 'Stone', rope: 'Rope', food: 'Food' };
+const list = (s: Partial<Stock>) => MATERIALS.filter(m => s[m]).map(m => `${s[m]} ${MATERIAL_NAMES[m].toLowerCase()}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
+
+export function hold(s: Save, now: number) {
+  const have = balance(s), ready = total(pending(s, now)), idle = total(perDay(s.hold.tiers)) === 0;
+  return `<section>
+    <ul class="stock">${MATERIALS.map(m => `<li>${icon(m)}<span><b>${have[m]}</b><small>${MATERIAL_NAMES[m]}</small></span></li>`).join('')}</ul>
+    ${ready ? act('collect', `Collect ${ready}`, 'big') : idle ? '<p>Training earns materials. Tap a plot to build on it.</p>' : ''}
+    <div class="plots">${BUILDINGS.map(b => {
+      const t = s.hold.tiers[b], can = offer(s, b).kind === 'ready';
+      return `<button type="button" data-building="${b}" class="${can ? 'can' : ''}">${BUILDING_NAMES[b]}<small>${can ? (t ? 'Upgrade' : 'Build') : t ? `Tier ${t}` : 'Empty'}</small></button>`;
+    }).join('')}</div></section>`;
+}
+
+function effect(s: Save, b: BuildingId): string {
+  const t = s.hold.tiers[b];
+  if (b === 'walls') return `Each tier makes every building 10% more productive.${t ? ` Now ${t * 10}%.` : ''}`;
+  if (b === 'hall') {
+    const shown = trophies(s), next = TROPHIES[shown];
+    return `Each tier displays a trophy, for ${list0(TROPHIES)} sessions.${t && shown < t ? ` ${next - s.log.length} more to the next.` : ''}`;
+  }
+  const makes = { forge: 'iron and ember', lumber: 'timber and rope', quarry: 'stone and crystal', kitchen: 'food' }[b];
+  return `Makes ${makes} while you're away, for up to 3 days.${t ? ` ${Math.round(t * 2 * (1 + s.hold.tiers.walls / 10))} a day now.` : ''}`;
+}
+const list0 = (n: number[]) => `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
+
+export function building(s: Save, b: BuildingId) {
+  const t = s.hold.tiers[b], o = offer(s, b), have = balance(s), verb = t ? `Upgrade to tier ${t + 1}` : 'Build';
+  const costs = o.kind === 'done' ? '' : `<ul class="stock cost">${MATERIALS.filter(m => o.cost[m]).map(m =>
+    `<li class="${have[m] < o.cost[m]! ? 'lack' : ''}">${icon(m)}<span><b>${o.cost[m]}</b><small>${MATERIAL_NAMES[m]}, have ${have[m]}</small></span></li>`).join('')}</ul>`;
+  const next = {
+    done: () => `<p class="done">Finished</p>`,
+    ready: () => act('build', verb, 'big'),
+    swap: () => o.kind === 'swap' ? `<p>You're short ${list(o.swap.get)}. You can swap ${list(o.swap.give)} for it.</p>${act('build', `Swap and ${t ? 'upgrade' : 'build'}`, 'big')}` : '',
+    short: () => '<p>Not enough materials yet. Your next session will help.</p>',
+  }[o.kind]();
+  return `<section><h2>${BUILDING_NAMES[b]}${t ? `, tier ${t} of ${MAX_TIER}` : ''}</h2><p>${effect(s, b)}</p>${costs}${next}${act('leave', 'Back to the hold', 'link')}</section>`;
+}
