@@ -1,5 +1,6 @@
 import { MATERIAL_FOR, emptyHold, type Hold, type Stock } from './hold';
-import { keepOwned, nothingEquipped, trainingBonus, type Equipped, type RelicId } from './relics';
+import { plainLooks, type Looks, type Purchase } from './looks';
+import { keepOwned, nothingEquipped, trainingBonus, type Equipped, type RelicId, type Slot } from './relics';
 
 /** The rules of Ironhold. Pure functions: every screen is worked out from the save and the current time. */
 
@@ -18,7 +19,7 @@ export interface Session {
   bonus?: Partial<Stock>;
 }
 export interface Save {
-  version: 3;
+  version: 4;
   hero: HeroKind;
   /** Sessions a week you're aiming for. */
   target: number;
@@ -29,6 +30,11 @@ export interface Save {
   /** The relic from each opened chest, oldest first. Session n earns chest n. */
   found: RelicId[];
   equipped: Equipped;
+  /** Looks from the shop, with what was paid. */
+  bought: Purchase[];
+  looks: Looks;
+  /** Relics worn for their bonus but not drawn. */
+  hidden: Slot[];
 }
 
 export const MAX_LEVEL = 50;
@@ -54,7 +60,8 @@ export function weekKey(day: string): string {
 }
 
 export const newSave = (hero: HeroKind, target: number, now: number): Save =>
-  ({ version: 3, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped() });
+  ({ version: 4, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
+    bought: [], looks: plainLooks(), hidden: [] });
 
 export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === dayKey(now));
 

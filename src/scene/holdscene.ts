@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, type BuildingId } from '../game/hold';
 import { campfire, makeBuilding, type Building } from './buildings';
+import { cart } from './lookmodels';
 import { dispose, flat, mesh } from './lowpoly';
 import type { Shot } from './stage';
 
@@ -9,11 +10,16 @@ const SPOTS: Record<Exclude<BuildingId, 'walls'>, [x: number, z: number, turn: n
   hall: [0, -4.5, 0], forge: [-2.9, -1.5, .3], lumber: [2.9, -1.5, -.3], quarry: [-2.9, 2.6, .35], kitchen: [2.7, 2.6, -.35],
 };
 
+/** Anything in the hold that can be tapped. */
+export type Spot = BuildingId | 'shop';
+const CART: [x: number, z: number, turn: number] = [2.9, 4.7, -.35];
+
 /** The whole base. Buildings are only rebuilt when their tier or trophies change. */
 export class HoldScene {
   readonly root = new THREE.Group();
   private built = new Map<BuildingId, { key: string; b: Building; pop: number }>();
   private fire = campfire();
+  private shop = cart();
 
   constructor() {
     const dirt = flat('#8a7049');
@@ -21,7 +27,9 @@ export class HoldScene {
     const path = mesh(new THREE.BoxGeometry(1.3, .05, 6), dirt, 0, .005, 4);
     yard.castShadow = path.castShadow = false;
     this.fire.root.position.set(0, .03, .2);
-    this.root.add(yard, path, this.fire.root);
+    this.shop.root.position.set(CART[0], 0, CART[1]); this.shop.root.rotation.y = CART[2]; this.shop.root.scale.setScalar(.6);
+    this.shop.root.userData.id = 'shop';
+    this.root.add(yard, path, this.fire.root, this.shop.root);
   }
 
   update(tiers: Record<BuildingId, number>, trophyCount: number, celebrate?: BuildingId) {
@@ -41,7 +49,7 @@ export class HoldScene {
   }
 
   animate(time: number, dt: number) {
-    this.fire.animate(time);
+    this.fire.animate(time); this.shop.animate(time);
     for (const [id, e] of this.built) {
       e.b.animate(time);
       if (!e.pop) continue;
@@ -59,13 +67,14 @@ export class HoldScene {
   }
 
   /** The building under a tap, or failing that the nearest one within a thumb's width. */
-  pick(ray: THREE.Raycaster, tap: THREE.Vector2, camera: THREE.Camera, width: number, height: number): BuildingId | null {
+  pick(ray: THREE.Raycaster, tap: THREE.Vector2, camera: THREE.Camera, width: number, height: number): Spot | null {
     for (const hit of ray.intersectObject(this.root, true)) {
       for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (o.userData.id) return o.userData.id;
     }
-    let best: BuildingId | null = null, reach = 48;
-    for (const id of Object.keys(SPOTS) as (keyof typeof SPOTS)[]) {
-      const p = this.root.localToWorld(new THREE.Vector3(SPOTS[id][0], .4, SPOTS[id][1])).project(camera);
+    let best: Spot | null = null, reach = 48;
+    const spots = { ...SPOTS, shop: CART };
+    for (const id of Object.keys(spots) as (keyof typeof spots)[]) {
+      const p = this.root.localToWorld(new THREE.Vector3(spots[id][0], .4, spots[id][1])).project(camera);
       const px = Math.hypot((p.x - tap.x) * width / 2, (p.y - tap.y) * height / 2);
       if (px < reach) { reach = px; best = id; }
     }

@@ -74,9 +74,19 @@ section .common { color: #7fcf9f; } section .rare { color: #7dbdec; } section .e
 .tile img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 .tile.on { border-color: var(--text); }
 .tile[aria-pressed=true] { outline: 3px solid var(--gold); outline-offset: 1px; }
+#closet { top: calc(env(safe-area-inset-top) + 64px); }
+.seven { grid-template-columns: repeat(7, 1fr); }
+.tiles .look { background: #4d4250; border-color: #6a5a68; }
+.tiles .look.mine { background: #2f5d43; border-color: #4d8a66; }
+.tiles .look.dear img { opacity: .45; }
+.tiles .look.on { border-color: var(--text); }
+.try { min-height: 140px; } .short { min-height: 60px; }
+.detail .pay { background: #a63a2c; }
+.price { color: var(--gold); }
+.relics button { font-size: 20px; }
 @media (max-height: 700px) {
   body { grid-template-rows: minmax(180px, 1fr) minmax(0, auto); }
-  .tiles { gap: 4px; } .detail { min-height: 84px; }
+  .tiles { gap: 4px; } .detail { min-height: 84px; } .try { min-height: 134px; } .short { min-height: 58px; }
   nav { margin-top: 10px; } #panel { padding-top: 10px; }
   .gains li { min-height: 29px; }
 }

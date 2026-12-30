@@ -4,14 +4,14 @@ import { box, flat, loft, mesh } from './lowpoly';
 
 const C = { iron: '#8f9aa8', dark: '#3c414f', gold: '#e0a93e', wood: '#6b4527', pale: '#9d683b', leather: '#5a3520', bone: '#e6dcc2', cloth: '#7c2430', blue: '#3c6a86', crystal: '#7fd4e2', stone: '#7d848c', rope: '#c9a56a', straw: '#d9b45a', soot: '#2b2a35' };
 const m = (c: keyof typeof C, glow?: string) => flat(C[c], glow ? { emissive: glow } : {});
-const lit = (c: string) => new THREE.MeshBasicMaterial({ color: c });
-const cyl = (r0: number, r1: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, sides = 7) => mesh(new THREE.CylinderGeometry(r1, r0, h, sides), mat, x, y, z);
-const gem = (r: number, mat: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.OctahedronGeometry(r, 0), mat, x, y, z);
-const ring = (r: number, t: number, mat: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.TorusGeometry(r, t, 4, 10), mat, x, y, z);
-const turned = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number) => { o.rotation.set(x, y, z); return o; };
+export const lit = (c: string) => new THREE.MeshBasicMaterial({ color: c });
+export const cyl = (r0: number, r1: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, sides = 7) => mesh(new THREE.CylinderGeometry(r1, r0, h, sides), mat, x, y, z);
+export const gem = (r: number, mat: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.OctahedronGeometry(r, 0), mat, x, y, z);
+export const ring = (r: number, t: number, mat: THREE.Material, x = 0, y = 0, z = 0) => mesh(new THREE.TorusGeometry(r, t, 4, 10), mat, x, y, z);
+export const turned = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number) => { o.rotation.set(x, y, z); return o; };
 
 /** A tapering horn through a few points. */
-function horn(pts: [number, number, number][], r: number, mat: THREE.Material) {
+export function horn(pts: [number, number, number][], r: number, mat: THREE.Material) {
   const g = new THREE.Group(), v = pts.map(p => new THREE.Vector3(...p));
   for (let i = 0; i < v.length - 1; i++) {
     const d = v[i + 1].clone().sub(v[i]), k = 1 - i / (v.length - 1), k1 = 1 - (i + 1) / (v.length - 1);
@@ -24,8 +24,8 @@ function horn(pts: [number, number, number][], r: number, mat: THREE.Material) {
 }
 const both = (f: (s: number) => THREE.Object3D) => [f(-1), f(1)];
 /** Skull-cap shape that sits just above the eyes. */
-const cap = (mat: THREE.Material, top = 1.08) => mesh(loft([{ y: .68, w: .43, d: .43 }, { y: .86, w: .4, d: .41 }, { y: 1, w: .27, d: .29 }, { y: top, w: .1, d: .11 }], 9), mat);
-const band = (mat: THREE.Material, y = .68, h = .12, r = .455) => mesh(loft([{ y, w: r, d: r }, { y: y + h, w: r, d: r }], 9), mat);
+export const cap = (mat: THREE.Material, top = 1.08) => mesh(loft([{ y: .68, w: .43, d: .43 }, { y: .86, w: .4, d: .41 }, { y: 1, w: .27, d: .29 }, { y: top, w: .1, d: .11 }], 9), mat);
+export const band = (mat: THREE.Material, y = .68, h = .12, r = .455) => mesh(loft([{ y, w: r, d: r }, { y: y + h, w: r, d: r }], 9), mat);
 const cord = () => ring(.2, .025, m('rope'), 0, .3, 0);
 
 /** Head relics use the head's own space, hand relics are held at the origin, and charms hang from it. */
@@ -65,12 +65,13 @@ export function relicModel(id: RelicId): THREE.Group {
 /** Hats that need the topknot out of the way. */
 export const COVERS_HAIR: ReadonlySet<RelicId> = new Set<RelicId>(['helm', 'hood', 'hat', 'rams']);
 
-/** The model centred on the origin and scaled to a radius of 1, for icons and chests. */
-export function relicDisplay(id: RelicId): THREE.Group {
-  const inner = relicModel(id), outer = new THREE.Group(), b = new THREE.Box3().setFromObject(inner), s = b.getBoundingSphere(new THREE.Sphere());
+/** A model centred on the origin and scaled to a radius of 1, for icons and chests. */
+export const relicDisplay = (id: RelicId) => fitted(relicModel(id));
+export function fitted(inner: THREE.Object3D): THREE.Group {
+  const outer = new THREE.Group(), b = new THREE.Box3().setFromObject(inner), s = b.getBoundingSphere(new THREE.Sphere());
   // Long thin things read better leaning into the corners of a square.
   const size = b.getSize(new THREE.Vector3()), long = size.y > size.x * 1.9;
-  inner.position.copy(s.center).negate();
+  inner.position.sub(s.center);
   outer.add(inner);
   outer.scale.setScalar(1 / s.radius);
   if (long) outer.rotation.z = -.62;

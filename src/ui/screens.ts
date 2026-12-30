@@ -1,6 +1,7 @@
 import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, madeBy, perDay, productionDays, total, trophies,
   type BuildingId, type Material, type Stock } from '../game/hold';
-import { DUPLICATE_VALUE, chestsWaiting, nextChest, owns, relicIds, relics, streak,
+import { LOOKS, fits, hasLook, lookIds, quote, wornLooks, type LookId, type LookSlot } from '../game/looks';
+import { DUPLICATE_VALUE, SLOTS, chestsWaiting, nextChest, owns, relicIds, relics, streak,
   type ChestKind, type Effect, type Opened, type Rarity, type RelicId } from '../game/relics';
 import { icon } from './icons';
 import { GROUPS, MAX_LEVEL, backupDue, levelFor, levelProgress, sessionsThisWeek, trainedToday, xpTotals,
@@ -56,11 +57,12 @@ export const checkin = (ticked: ReadonlySet<Group>) => `<section>
   <div class="grid" role="group" aria-label="Muscle groups">${GROUPS.map(g => toggle('group', g, GROUP_NAMES[g], ticked.has(g))).join('')}</div>
   <div class="row split">${act('cancel', 'Cancel')}<button type="button" data-act="claim" class="big" ${ticked.size ? '' : 'disabled'}>Done</button></div></section>`;
 
-export const reward = (r: Reward, s: Save) => `<section>
+export const reward = (r: Reward, s: Save, earned: LookId[]) => `<section>
   ${r.targetMet ? '<h2 class="gold">Weekly target met</h2>' : ''}
   ${r.balanced ? '<p>You hit every muscle group this week. Bonus for all six.</p>' : ''}
   <ul class="gains">${r.gains.map(g => `<li><span>${GROUP_NAMES[g.group]}</span><span class="xp">${icon(MATERIAL_FOR[g.group])}+${g.materials}</span>
     <span class="${g.to > g.from ? 'gold' : ''}">${g.to > g.from ? `${g.from} to ${g.to}` : `Level ${g.to}`}</span></li>`).join('')}</ul>
+  ${earned.map(id => `<p class="gold">New look earned: ${LOOKS[id].name}. It's in your wardrobe.</p>`).join('')}
   ${chestsWaiting(s) ? act('open', openLabel(s), 'big') + act('home', 'Later', 'link') : act('home', 'Continue', 'big')}</section>`;
 
 export function stats(s: Save) {
@@ -99,7 +101,7 @@ export function hold(s: Save, now: number) {
     <div class="plots">${BUILDINGS.map(b => {
       const t = s.hold.tiers[b], can = offer(s, b).kind === 'ready';
       return `<button type="button" data-building="${b}" class="${can ? 'can' : ''}">${BUILDING_NAMES[b]}<small>${can ? (t ? 'Upgrade' : 'Build') : t ? `Tier ${t}` : 'Empty'}</small></button>`;
-    }).join('')}</div></section>`;
+    }).join('')}</div>${act('shop', 'Shop', 'loot')}</section>`;
 }
 
 function effect(s: Save, b: BuildingId): string {
@@ -165,4 +167,40 @@ export function relicsPage(s: Save, chosen: RelicId | null, picture: (id: RelicI
   }).join('');
   return `<section><div class="detail">${detail}</div><div class="tiles">${tiles}</div>
     ${chestsWaiting(s) ? act('open', openLabel(s), 'loot') : ''}</section>`;
+}
+
+const LOOK_SLOT_NAMES: Record<LookSlot, string> =
+  { hat: 'Hat', face: 'Face', back: 'Back', outfit: 'Outfit', hands: 'Hands', belt: 'Belt', beard: 'Beard colour', fur: 'Fur colour', pet: 'Companion' };
+type LookPicture = (id: LookId) => string;
+function lookTile(s: Save, id: LookId, chosen: LookId | null, picture: LookPicture, cls: string, label: string) {
+  const on = wornLooks(s)[LOOKS[id].slot] === id;
+  return `<button type="button" class="tile look ${cls}${on ? ' on' : ''}" data-look="${id}" aria-pressed="${id === chosen}" aria-label="${LOOKS[id].name}, ${on ? 'wearing' : label}"><img src="${picture(id)}" alt=""></button>`;
+}
+
+export function shop(s: Save, chosen: LookId | null, confirming: boolean, message: string, picture: LookPicture) {
+  const have = total(balance(s)), ids = lookIds.filter(id => LOOKS[id].price && fits(id, s.hero));
+  const detail = () => {
+    if (!chosen) return `<h2>The shop</h2><p>Tap a look to try it on. You have ${have} materials to spend.</p>`;
+    const l = LOOKS[chosen], mine = hasLook(s, chosen), cost = quote(s, chosen), on = wornLooks(s)[l.slot] === chosen;
+    const top = `<div class="week"><h2>${l.name}</h2><span class="price">${mine ? 'Owned' : l.price}</span></div>`;
+    if (mine) return `${top}<p>${message || `${LOOK_SLOT_NAMES[l.slot]}. ${on ? "You're wearing this." : 'In your wardrobe.'}`}</p>${act('dress', on ? 'Take off' : 'Wear')}`;
+    if (!cost) return `${top}<p>${LOOK_SLOT_NAMES[l.slot]}. You need ${l.price! - have} more materials. Training earns them.</p>`;
+    if (confirming) return `${top}<p>This spends ${list(cost)}. You can't return it.</p><div class="row split">${act('unsure', 'Cancel')}${act('pay', 'Confirm', 'pay')}</div>`;
+    return `${top}<p>${LOOK_SLOT_NAMES[l.slot]}. You have ${have} materials to spend.</p>${act('buy', `Buy for ${l.price}`, 'pay')}`;
+  };
+  return `<section><div class="detail try" aria-live="polite">${detail()}</div>
+    <div class="tiles seven">${ids.map(id => lookTile(s, id, chosen, picture, hasLook(s, id) ? 'mine' : LOOKS[id].price! > have ? 'dear' : '', hasLook(s, id) ? 'owned' : `${LOOKS[id].price} materials`)).join('')}</div>
+    ${act('leave', 'Back to the hold', 'link')}</section>`;
+}
+
+export function wardrobe(s: Save, chosen: LookId | null, picture: LookPicture) {
+  const ids = lookIds.filter(id => fits(id, s.hero) && (LOOKS[id].earn || hasLook(s, id))), worn = wornLooks(s);
+  const l = chosen && LOOKS[chosen], owned = ids.filter(id => hasLook(s, id)).length;
+  const detail = !l ? `<h2>Wardrobe</h2><p>${owned ? 'Tap a look to put it on or take it off.' : 'Nothing here yet. Buy looks at the shop, or earn these four by training.'}</p>`
+    : `<h2>${l.name}</h2><p>${hasLook(s, chosen) ? `${LOOK_SLOT_NAMES[l.slot]}. ${worn[l.slot] === chosen ? 'Wearing it now.' : 'Taken off.'}` : `Not earned yet. ${l.earn!.how}`}</p>`;
+  const relicSlots = SLOTS.filter(k => s.equipped[k] && !(k === 'head' && worn.hat));
+  return `<section><div class="detail short" aria-live="polite">${detail}</div>
+    <div class="tiles seven">${ids.map(id => lookTile(s, id, chosen, picture, hasLook(s, id) ? 'mine' : 'dear', hasLook(s, id) ? 'owned' : 'not earned yet')).join('')}</div>
+    ${relicSlots.length ? `<p>Show these relics? Their bonuses count either way.</p><div class="row relics" role="group" aria-label="Relics to show">${relicSlots.map(k => toggle('show', k, relics()[s.equipped[k]!].name, !s.hidden.includes(k))).join('')}</div>` : ''}
+    <div class="row">${act('shop', 'Shop', 'loot')}${act('home', 'Done')}</div></section>`;
 }

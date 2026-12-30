@@ -3,6 +3,7 @@ import '@fontsource/grenze/latin-600.css';
 import '@fontsource/new-rocker/latin.css';
 import './style.css';
 import * as h from './game/hold';
+import * as k from './game/looks';
 import * as q from './game/relics';
 import * as r from './game/rules';
 import { exportSave, load, parseSave, store } from './save';
@@ -11,11 +12,12 @@ import { clamp, dispose, mix } from './scene/lowpoly';
 import * as THREE from 'three';
 import { ChestScene, RARITY_COLOR, REVEAL_AT } from './scene/chest';
 import { HoldScene } from './scene/holdscene';
+import { cart, lookDisplay } from './scene/lookmodels';
 import { relicDisplay } from './scene/relicmodels';
 import { Stage, type Shot } from './scene/stage';
 import * as ui from './ui/screens';
 
-type Screen = 'welcome' | 'home' | 'checkin' | 'reward' | 'stats' | 'settings' | 'confirm' | 'hold' | 'building' | 'relics' | 'chest';
+type Screen = 'welcome' | 'home' | 'checkin' | 'reward' | 'stats' | 'settings' | 'confirm' | 'hold' | 'building' | 'relics' | 'chest' | 'shop' | 'wardrobe';
 
 // ?debug plays a separate save, with a button to skip days.
 const debug = new URLSearchParams(location.search).has('debug');
@@ -45,6 +47,8 @@ let lastReward: r.Reward | null = null;
 let incoming: r.Save | null = null;
 let chosen: h.BuildingId | null = null;
 let relic: q.RelicId | null = null;
+let look: k.LookId | null = null, confirming = false, bought = '';
+let earned: k.LookId[] = [];
 let opened: q.Opened | null = null, veiled = false, revealing = 0;
 
 // Hero
@@ -53,10 +57,13 @@ const bodyOf = (s: r.Save | null): Physique => {
   const xp = r.xpTotals(s?.log ?? []);
   return Object.fromEntries(r.GROUPS.map(g => [g, r.sizeFor(r.levelFor(xp[g]))])) as Physique;
 };
-let hero: Hero | undefined, shown = '';
+let hero: Hero | undefined, shown = '', holding = false, tall = false;
 const holdScene = new HoldScene();
 const chestScene = new ChestScene();
-stage.scene.add(holdScene.root, chestScene.root);
+const shopCart = cart();
+shopCart.root.position.set(2.5, 0, -2.6); shopCart.root.rotation.y = -.45;
+stage.scene.add(holdScene.root, chestScene.root, shopCart.root);
+const dressing = () => screen === 'shop' || screen === 'wardrobe';
 const atHold = () => screen === 'hold' || screen === 'building';
 const view = () => (atHold() ? 'hold' : screen === 'chest' ? 'chest' : 'hero');
 
@@ -69,14 +76,27 @@ function picture(id: q.RelicId): string {
   }
   return pictures.get(id)!;
 }
+const lookPictures = new Map<k.LookId, string>();
+function lookPicture(id: k.LookId): string {
+  if (!lookPictures.has(id)) {
+    const o = lookDisplay(id);
+    lookPictures.set(id, stage.icon(o, k.LOOKS[id].earn ? '#7a5514' : '#4d4250'));
+    dispose(o);
+  }
+  return lookPictures.get(id)!;
+}
 let turn = 0, flex = 0, flexUntil = 0, punch = 0, growing = 0;
 
 function showHero(kind: r.HeroKind, body: Physique) {
-  const gear = save?.equipped ?? q.nothingEquipped(), id = kind + JSON.stringify([body, gear]);
+  const looks = save ? k.wornLooks(save) : k.plainLooks();
+  // Trying on something you don't own yet.
+  if (save && look && dressing() && !k.hasLook(save, look)) looks[k.LOOKS[look].slot] = look;
+  const gear = save ? k.shownRelics(save, looks) : q.nothingEquipped(), id = kind + JSON.stringify([body, gear, looks]);
   if (id === shown) return;
   shown = id;
   if (hero) dispose(hero.root);
-  hero = buildHero(kind, body, gear);
+  hero = buildHero(kind, body, gear, looks);
+  holding = !!gear.hand; tall = looks.hat === 'wizard';
   stage.scene.add(hero.root);
 }
 const syncHero = () => { clearInterval(growing); showHero(save?.hero ?? draft.hero, bodyOf(save)); };
@@ -102,24 +122,27 @@ function draw() {
     welcome: () => ui.welcome(draft.hero, draft.target, inSafari),
     home: () => ui.home(save!, t),
     checkin: () => ui.checkin(ticked),
-    reward: () => ui.reward(lastReward!, save!),
+    reward: () => ui.reward(lastReward!, save!, earned),
     stats: () => ui.stats(save!),
     settings: () => ui.settings(save!, message),
     hold: () => ui.hold(save!, t),
     building: () => ui.building(save!, chosen!),
     relics: () => ui.relicsPage(save!, relic, picture),
     chest: () => ui.chest({ ...opened!, save: save! }, veiled),
+    shop: () => ui.shop(save!, look, confirming, bought, lookPicture),
+    wardrobe: () => ui.wardrobe(save!, look, lookPicture),
     confirm: () => ui.confirmRestore(incoming!),
   };
   const tabs = ['home', 'hold', 'relics', 'stats', 'settings'].includes(screen);
   $('#cog').hidden = !tabs || screen === 'settings';
+  $('#closet').hidden = screen !== 'home';
   const notice = message && screen !== 'settings' ? `<p class="notice" role="alert">${message}</p>` : '';
   panel.innerHTML = notice + body[screen]() + (tabs ? ui.nav(screen) : '')
     + (debug ? `<p class="debug">${r.dayKey(t)} <button type="button" data-act="skip">Skip a day</button></p>` : '');
   panel.scrollTop = 0;
   if (save && atHold()) holdScene.update(save.hold.tiers, h.trophies(save));
   const kind = save?.hero ?? draft.hero;
-  caption.textContent = atHold() ? 'The hold' : save ? `${ui.HERO_NAMES[kind]}, might ${r.might(r.xpTotals(save.log))}` : ui.HERO_NAMES[kind];
+  caption.textContent = atHold() ? 'The hold' : screen === 'shop' ? 'The shop' : save ? `${ui.HERO_NAMES[kind]}, might ${r.might(r.xpTotals(save.log))}` : ui.HERO_NAMES[kind];
   statusSeen = status();
 }
 /** What screens depend on besides taps: a new day, the undo window closing, and production. */
@@ -127,8 +150,12 @@ const status = () => save ? `${r.dayKey(now())} ${h.canUndoCheckIn(save, now())}
 let statusSeen = '';
 
 function go(next: Screen) {
-  const was = view();
-  screen = next; if (was !== view()) turn = 0; message = ''; draw(); }
+  const was = view(), dressed = dressing();
+  screen = next; message = '';
+  if (dressed || dressing()) { look = null; confirming = false; turn = 0; syncHero(); }
+  if (was !== view()) turn = 0;
+  draw();
+}
 
 function commit(next: r.Save): boolean {
   save = next;
@@ -151,6 +178,7 @@ const actions: Record<string, () => void> = {
     if (after === before) return go('home');
     lastReward = r.rewardFor(before, after, now());
     message = '';
+    earned = k.newlyEarned(before, after);
     commit(after);
     grow(bodyOf(before), bodyOf(after), after.hero);
     screen = 'reward'; draw();
@@ -178,6 +206,16 @@ const actions: Record<string, () => void> = {
     if (after !== before) { commit(after); holdScene.update(after.hold.tiers, h.trophies(after), chosen!); }
     draw();
   },
+  shop() { go('shop'); },
+  buy() { confirming = true; draw(); },
+  unsure() { confirming = false; draw(); },
+  pay() {
+    const after = k.buy(save!, look!);
+    confirming = false; message = '';
+    if (after !== save) { commit(after); bought = "It's yours, and you're wearing it."; punch = 1; turn = 0; flexUntil = performance.now() + 1500; }
+    syncHero(); draw();
+  },
+  dress() { message = ''; bought = ''; commit(k.toggleLook(save!, look!)); syncHero(); draw(); },
   leave() { chosen = null; go('hold'); },
   undo() { message = ''; if (h.canUndoCheckIn(save!, now())) commit(r.undo(save!, now())); syncHero(); draw(); },
   async export() {
@@ -199,10 +237,23 @@ const actions: Record<string, () => void> = {
 panel.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b) return;
-  const { act, tab, hero: kind, target, group, building, relic: tile } = b.dataset;
+  const { act, tab, hero: kind, target, group, building, relic: tile, look: worn, show } = b.dataset;
   if (act) return actions[act]();
   if (tab) return go(tab as Screen);
   if (tile) { relic = tile as q.RelicId; draw(); return panel.querySelector<HTMLElement>(`[data-relic=${tile}]`)?.focus({ preventScroll: true }); }
+  if (worn) {
+    const id = worn as k.LookId;
+    look = id; confirming = false; bought = ''; message = '';
+    // The wardrobe is for changing clothes, so one tap is enough.
+    if (screen === 'wardrobe' && k.hasLook(save!, id)) commit(k.toggleLook(save!, id));
+    turn = k.LOOKS[id].slot === 'back' ? 2.6 : 0;
+    syncHero(); draw();
+    return panel.querySelector<HTMLElement>(`[data-look=${id}]`)?.focus({ preventScroll: true });
+  }
+  if (show) {
+    look = null; turn = 0; message = ''; commit(k.toggleRelicShown(save!, show as q.Slot)); syncHero(); draw();
+    return panel.querySelector<HTMLElement>(`[data-show=${show}]`)?.focus({ preventScroll: true });
+  }
   if (building) { chosen = building as h.BuildingId; return go('building'); }
   if (group) {
     // Updated in place so the buttons don't lose focus.
@@ -219,6 +270,7 @@ panel.addEventListener('click', e => {
   panel.querySelector<HTMLElement>(kind ? `[data-hero=${kind}]` : `[data-target="${target}"]`)?.focus();
 });
 
+$('#closet').addEventListener('click', () => go('wardrobe'));
 $('#cog').addEventListener('click', () => go('settings'));
 filePicker.addEventListener('change', async () => {
   const f = filePicker.files?.[0];
@@ -248,12 +300,13 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerup', e => {
   dragX = null;
-  if (dragged > 6 || !atHold()) return;
+  if (dragged > 6 || !(atHold() || screen === 'home')) return;
   const box = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
   const tap = new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2);
   ray.setFromCamera(tap, stage.camera);
+  if (screen === 'home') { if (hero && ray.intersectObject(hero.root, true).length) go('wardrobe'); return; }
   const hit = holdScene.pick(ray, tap, stage.camera, box.width, box.height);
-  if (hit) { chosen = hit; go('building'); }
+  if (hit === 'shop') go('shop'); else if (hit) { chosen = hit; go('building'); }
 });
 canvas.addEventListener('pointercancel', () => { dragX = null; });
 // The title's top padding includes the notch, which CSS knows and we don't.
@@ -261,6 +314,13 @@ const fit = () => { stage.resize(); topInset = parseFloat(getComputedStyle($('he
 new ResizeObserver(fit).observe(canvas);
 
 let last = 0, spin = 0, lastView = '', topInset = 12;
+/** Where to look when trying something on. */
+const HEAD: Shot = { x: 0, y: 5.45, z: 0, w: 2.6, h: 3, pitch: 0 };
+const CLOSE: Record<k.LookSlot, Shot> = {
+  hat: { ...HEAD, y: 5.75, h: 3.1 }, face: { ...HEAD, y: 5.3, h: 2 }, beard: { ...HEAD, y: 5.2, h: 2.4 }, fur: { x: 0, y: 4, z: 0, w: 4.2, h: 4.8, pitch: 0 },
+  back: { x: 0, y: 3.4, z: 0, w: 4.6, h: 5.8, pitch: 0 }, outfit: { x: 0, y: 1.9, z: 0, w: 3.4, h: 3.4, pitch: 0 }, belt: { x: 0, y: 2.6, z: 0, w: 2.8, h: 2.2, pitch: 0 },
+  hands: { x: 0, y: 2.7, z: 0, w: 4.4, h: 2.8, pitch: 0 }, pet: { x: -.3, y: 3.1, z: 0, w: 5, h: 6.6, pitch: 0 },
+};
 const shot: Shot = { x: 0, y: 3.12, z: 0, w: 4.9, h: 6.6, pitch: 0 };
 function frame(ms: number) {
   requestAnimationFrame(frame);
@@ -269,13 +329,15 @@ function frame(ms: number) {
   flex = clamp(flex + (ms < flexUntil ? dt : -dt) * 4);
   punch = Math.max(0, punch - dt * 5);
   hero.animate(ms / 1000, flex * flex * (3 - 2 * flex));
-  const at = view(), hold = at === 'hold', k = hold ? .42 : 1;
+  const at = view(), hold = at === 'hold', size = hold ? .42 : 1;
   hero.root.visible = at !== 'chest';
   chestScene.root.visible = at === 'chest';
   if (at === 'chest') chestScene.animate(ms / 1000, dt);
+  shopCart.root.visible = screen === 'shop';
+  if (screen === 'shop') shopCart.animate(ms / 1000);
   holdScene.root.visible = hold;
   if (hold) holdScene.animate(ms / 1000, dt);
-  hero.root.scale.set(k * (1 + punch * .05), k * (1 + punch * .025), k * (1 + punch * .05));
+  hero.root.scale.set(size * (1 + punch * .05), size * (1 + punch * .025), size * (1 + punch * .05));
   const same = at === lastView;
   spin = same ? mix(spin, turn, .3) : turn;
   // In the hold the hero stands by the fire and turns with everything else.
@@ -286,9 +348,9 @@ function frame(ms: number) {
   chestScene.root.rotation.y = spin;
 
   // A raised weapon needs headroom.
-  const lift = save?.equipped.hand ? flex * 1.5 : 0;
+  const lift = Math.max(holding ? flex * 1.5 : 0, tall ? .9 : 0);
   let want: Shot = at === 'chest' ? chestScene.shot : hold ? holdScene.shot(screen === 'building' ? chosen : null)
-    : { x: 0, y: 3.12 + lift / 2, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3 + lift, pitch: 0 };
+    : dressing() && look && flex < .1 ? CLOSE[k.LOOKS[look].slot] : { x: 0, y: 3.12 + lift / 2, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3 + lift, pitch: 0 };
   if (hold) { const p = new THREE.Vector3(want.x, want.y, want.z).applyAxisAngle(THREE.Object3D.DEFAULT_UP, spin); want = { ...want, x: p.x, z: p.z }; }
   // Glide between shots, but cut when switching scene.
   const pace = same ? .22 : 1;
