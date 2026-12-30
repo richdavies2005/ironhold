@@ -1,6 +1,7 @@
 import { MATERIALS, balance, total, type Stock } from './hold';
 import { streak, type Equipped, type Slot } from './relics';
-import { MUSCLES, levelFor, xpTotals, type HeroKind, type Save } from './rules';
+import { isHuman, type HeroKind } from './heroes';
+import { MUSCLES, levelFor, xpTotals, type Save } from './rules';
 
 /** Looks are only for show. Nothing here changes what training earns. */
 export const LOOK_SLOTS = ['hat', 'face', 'back', 'outfit', 'hands', 'belt', 'beard', 'fur', 'pet'] as const;
@@ -50,14 +51,14 @@ const LIST = {
 
   goldbelt: { name: 'Champion belt', slot: 'belt', earn: { how: 'Log 100 sessions.', met: s => s.log.length >= 100 } },
 
-  ravenbeard: { name: 'Raven beard', slot: 'beard', price: 150 },
-  snowbeard: { name: 'Snow beard', slot: 'beard', price: 150 },
-  goldbeard: { name: 'Golden beard', slot: 'beard', price: 150 },
-  seabeard: { name: 'Sea beard', slot: 'beard', price: 150 },
-  honeyfur: { name: 'Honey fur', slot: 'fur', price: 150 },
-  russetfur: { name: 'Russet fur', slot: 'fur', price: 150 },
-  snowfur: { name: 'Snow fur', slot: 'fur', price: 150 },
-  nightfur: { name: 'Night fur', slot: 'fur', price: 150 },
+  ravenbeard: { name: 'Raven hair dye', slot: 'beard', price: 150 },
+  snowbeard: { name: 'Snow hair dye', slot: 'beard', price: 150 },
+  goldbeard: { name: 'Golden hair dye', slot: 'beard', price: 150 },
+  seabeard: { name: 'Sea hair dye', slot: 'beard', price: 150 },
+  honeyfur: { name: 'Honey dye', slot: 'fur', price: 150 },
+  russetfur: { name: 'Russet dye', slot: 'fur', price: 150 },
+  snowfur: { name: 'Snow dye', slot: 'fur', price: 150 },
+  nightfur: { name: 'Night dye', slot: 'fur', price: 150 },
 
   piglet: { name: 'Piglet', slot: 'pet', price: 600 },
   raven: { name: 'Raven', slot: 'pet', price: 800 },
@@ -71,8 +72,8 @@ export type Looks = Record<LookSlot, LookId | null>;
 export interface Purchase { id: LookId; paid: Partial<Stock> }
 export const plainLooks = (): Looks => Object.fromEntries(LOOK_SLOTS.map(k => [k, null])) as Looks;
 
-/** Beards are Bram's and fur is Tuck's. Everything else fits both. */
-export const fits = (id: LookId, hero: HeroKind) => LOOKS[id].slot !== (hero === 'bram' ? 'fur' : 'beard');
+/** Hair dye is for humans and fur dye is for everyone else. All other looks fit anyone. */
+export const fits = (id: LookId, hero: HeroKind) => LOOKS[id].slot !== (isHuman(hero) ? 'fur' : 'beard');
 export const hasLook = (s: Save, id: LookId) => LOOKS[id].earn?.met(s) ?? s.bought.some(p => p.id === id);
 /** What's chosen and still owned: undoing a check-in can take back an earned look. */
 export const wornLooks = (s: Save): Looks =>

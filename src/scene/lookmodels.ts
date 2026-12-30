@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { LookId } from '../game/looks';
-import type { HeroKind } from '../game/rules';
+import type { HeroKind } from '../game/heroes';
+import { FACE } from './heads';
 import { box, flat, loft, mesh, painted, type Ring } from './lowpoly';
 import { band, cap, cyl, fitted, gem, horn, lit, ring, turned } from './relicmodels';
 
@@ -97,13 +98,13 @@ const HATS: Partial<Record<LookId, () => THREE.Object3D[]>> = {
 export const COVERS_HAIR_TOO: ReadonlySet<LookId> = new Set<LookId>(['bobble', 'pot', 'wizard']);
 
 function face(id: LookId, kind: HeroKind): THREE.Object3D[] {
-  const bram = kind === 'bram', ex = bram ? .145 : .17, ey = bram ? .54 : .55, ez = bram ? .37 : .39, r = bram ? .375 : .425, ink = flat('#1b1820');
+  const { flatFace, x: ex, y: ey, z: ez, r, nose } = FACE(kind), ink = flat('#1b1820');
   if (id === 'patch') return [box(.21, .19, .05, ink, ex, ey, ez), turned(ring(r, .025, ink, 0, ey + .06, 0), Math.PI / 2, .2, 0)];
   if (id === 'glasses') return [...sides(s => ring(.125, .024, flat('#e0a93e'), s * ex, ey, ez + .02)), ...sides(s => box(.17, .17, .015, lit('#bfe9f0'), s * ex, ey, ez - .02)),
     ...sides(s => box(.08, .09, .02, ink, s * ex, ey, ez)), box(.1, .03, .03, flat('#e0a93e'), 0, ey + .03, ez + .02), ...sides(s => box(.03, .03, .36, flat('#e0a93e'), s * (r - .02), ey + .02, .16))];
-  if (id === 'nosering') return [ring(.075, .022, flat('#ffd467', { emissive: '#6b4a10' }), 0, .29, bram ? .47 : .72)];
+  if (id === 'nosering') return [ring(.075, .022, flat('#ffd467', { emissive: '#6b4a10' }), 0, .29, nose)];
   return [...sides(s => turned(box(.05, .2, .04, lit('#4fb0c6'), s * (ex + .07), ey - .15, ez - .05), -.1, s * .45, s * .2)), ...sides(s => turned(box(.05, .15, .04, lit('#4fb0c6'), s * (ex - .02), ey - .14, ez - .02), -.1, s * .3, s * .2)),
-    box(.34, .05, .04, lit('#4fb0c6'), 0, bram ? .74 : .73, bram ? .34 : .335)];
+    box(.34, .05, .04, lit('#4fb0c6'), 0, flatFace ? .74 : .73, flatFace ? .34 : .335)];
 }
 
 function back(id: LookId, f: Fit): THREE.Object3D[] {

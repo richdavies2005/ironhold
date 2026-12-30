@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { DecorId } from '../game/trade';
 import { nothingEquipped } from '../game/relics';
-import type { HeroKind } from '../game/rules';
+import type { Who } from '../game/heroes';
 import type { Building } from './buildings';
 import { buildHero } from './hero';
 import { box, dispose, flat, loft, mesh, painted } from './lowpoly';
@@ -13,7 +13,7 @@ const sides = (f: (s: number) => THREE.Object3D) => [f(-1), f(1)];
 const make = (parts: THREE.Object3D[], animate: Building['animate'] = still): Building => { const root = new THREE.Group(); root.add(...parts); return { root, animate }; };
 
 /** Built in the hold's own units, around the spot where each one stands. */
-const BUILD: Record<DecorId, (hero: HeroKind) => Building> = {
+const BUILD: Record<DecorId, (hero: Who) => Building> = {
   lanterns() {
     const wood = flat('#4b2d1d'), iron = flat('#3c414f'), glow = lit('#ffc24a');
     return make([-1, 1].flatMap(s => [-.6, .6].flatMap(z => [cyl(.05, .07, 1.05, wood, s * .92, .52, z, 5), box(.3, .06, .06, wood, s * .8, 1.02, z), box(.17, .24, .17, glow, s * .7, .82, z), box(.23, .06, .23, iron, s * .7, .96, z), box(.21, .05, .21, iron, s * .7, .69, z)])),
@@ -73,7 +73,7 @@ const BUILD: Record<DecorId, (hero: HeroKind) => Building> = {
 const PLACE: Record<DecorId, [x: number, z: number, turn: number]> = {
   lanterns: [0, 3.35, 0], banners: [0, -2.95, 0], garden: [-3.5, -4.75, .06], well: [-3.3, 4.35, .25], dog: [-1.4, .95, -.55], statue: [3.5, -4.75, -.15],
 };
-export function makeDecor(id: DecorId, hero: HeroKind): Building {
+export function makeDecor(id: DecorId, hero: Who): Building {
   const b = BUILD[id](hero), [x, z, turn] = PLACE[id];
   b.root.position.set(x, 0, z); b.root.rotation.y = turn;
   if (id === 'well') b.root.children.forEach(o => { o.position.multiplyScalar(.8); o.scale.multiplyScalar(.8); });
@@ -84,7 +84,7 @@ export function decorShot(id: DecorId): Shot {
   return { x, y: id === 'statue' ? 1.5 : id === 'dog' ? .3 : id === 'garden' ? .4 : .8, z, w: wide ? 4.8 : 3.4, h: id === 'statue' ? 3.8 : 2.8, pitch: z > 0 || id === 'garden' ? .72 : .55 };
 }
 /** For icons, with everything turned to face the front. */
-export function decorModel(id: DecorId, hero: HeroKind): THREE.Group {
+export function decorModel(id: DecorId, hero: Who): THREE.Group {
   const { root } = BUILD[id](hero);
   if (id === 'lanterns') { const [post, ...rest] = [new THREE.Group(), ...root.children.slice(0, 5)]; post.add(...rest); dispose(root); return post; }
   return root;

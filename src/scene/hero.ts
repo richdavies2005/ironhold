@@ -2,29 +2,30 @@ import * as THREE from 'three';
 import { box, clamp, flat, loft, mesh, mix, painted } from './lowpoly';
 
 import type { Equipped } from '../game/relics';
-import type { Group, HeroKind } from '../game/rules';
+import { isHuman, type Who } from '../game/heroes';
+import type { Group } from '../game/rules';
 import { plainLooks, type Looks } from '../game/looks';
+import { headModel, skinOf, tailModel } from './heads';
 import { BEARDS, COVERS_HAIR_TOO, FURS, LEATHER, backModel, beltModel, check, faceModel, furTrim, handModel, hatModel, petModel, weaveOf, type Fit, type Pet } from './lookmodels';
 import { COVERS_HAIR, relicModel } from './relicmodels';
 
 /** 0 is untrained, 1 is the biggest the model goes. Cardio earns trail gear instead of size. */
 export type Physique = Record<Group, number>;
 
-interface Skin { ramp: string[]; hair: string; dark: string; kilt: [string, string, string]; belt: string; boot: string }
-const SKINS: Record<HeroKind, Skin> = {
-  bram: { ramp: ['#4a2219', '#7d3f2a', '#ac6040', '#d08a5c', '#e8b07e', '#f8d6a6'], hair: '#b3431c', dark: '#7d2a14',
-    kilt: ['#7c2430', '#4a1524', '#d9a441'], belt: '#3a2419', boot: '#54341f' },
-  tuck: { ramp: ['#1d1f2a', '#343846', '#525869', '#747b8a', '#9aa1ab', '#c9cdd0'], hair: '#1b1c26', dark: '#1b1c26',
-    kilt: ['#2f5d43', '#173a31', '#e0b64c'], belt: '#5a3520', boot: '#3d2a22' },
-};
-
 const ellipse = (x: number, y: number, cx: number, cy: number, rx: number, ry: number) =>
   Math.hypot((x - cx) / rx, (y - cy) / ry);
 
-function torsoPaint(p: Physique) {
+/** `top` is the colours of a cropped training top, dark then light. */
+function torsoPaint(p: Physique, belly = 0, top?: [string, string]) {
   return (x: number, y: number, front: boolean) => {
     const ax = Math.abs(x);
     let s = 0.5 + 0.14 * y - 0.18 * ax;
+    if (top) {
+      const body = y > .43 && y < .83 - (front && ax < .3 ? .02 : 0), strap = y >= .8 && y < .95 && ax > .3 && ax < .62;
+      if (body && y < .465) return '#d9a441';
+      if (body || strap) return (front && y < .53) || ax > .82 || y > .8 && body ? top[0] : top[1];
+    }
+    if (front && ax < .55 && y < .8) s += belly;
     if (!front) {
       if (ax < 0.05) s -= 0.12 + 0.25 * p.back;
       const blade = ellipse(ax, y, 0.42, 0.66, 0.34, 0.17);
@@ -57,82 +58,32 @@ const limbPaint = (level: number, peak: number) => (x: number, y: number, front:
   return s;
 };
 
-function bramHead(skin: Skin, topknot: boolean) {
-  const g = new THREE.Group(), hair = flat(skin.hair), dark = flat(skin.dark);
-  const face = painted(skin.ramp, (x, y, front) => {
-    const ax = Math.abs(x);
-    if (front) {
-      if (y > 0.62 && y < 0.7 && ax > 0.14 && ax < 0.62) return skin.dark;
-      if (y > 0.46 && y < 0.51 && ax > 0.2 && ax < 0.56) return 0.3;
-    }
-    return 0.62 + 0.12 * y - 0.2 * ax;
-  });
-  g.add(mesh(loft([{ y: 0, w: .22, d: .22 }, { y: .16, w: .31, d: .3 }, { y: .5, w: .35, d: .34 },
-    { y: .78, w: .34, d: .34 }, { y: .95, w: .22, d: .24 }]), face));
-  for (const s of [-1, 1]) {
-    g.add(box(.13, .085, .04, flat('#f4ead6'), s * .145, .54, .315), box(.06, .085, .04, flat('#1b2a3a'), s * .145, .54, .33));
-  }
-  g.add(box(.11, .2, .14, flat(skin.ramp[4]), 0, .42, .37));
-  // Beard, moustache and a braid down the chest.
-  g.add(mesh(loft([{ y: -.3, w: .1, d: .1, z: .22 }, { y: -.1, w: .25, d: .2, z: .14 }, { y: .14, w: .35, d: .31, z: .06 },
-    { y: .3, w: .37, d: .33, z: .03 }], 8), hair));
-  for (const s of [-1, 1]) {
-    const m = box(.2, .09, .1, dark, s * .1, .3, .4); m.rotation.z = s * -.3; g.add(m);
-    g.add(box(.09, .17, .1, flat(skin.ramp[3]), s * .37, .46, 0));
-  }
-  g.add(mesh(new THREE.IcosahedronGeometry(.085, 0), flat('#d9a441'), 0, -.32, .24));
-  g.add(mesh(new THREE.IcosahedronGeometry(.08, 0), hair, 0, -.43, .25));
-  // Swept-back crest and topknot.
-  if (!topknot) return g;
-  g.add(mesh(loft([{ y: .74, w: .3, d: .36, z: -.05 }, { y: .95, w: .26, d: .32, z: -.05 }, { y: 1.06, w: .13, d: .2, z: -.1 }], 8), hair));
-  g.add(mesh(new THREE.IcosahedronGeometry(.16, 0), hair, 0, 1.12, -.2));
-  return g;
-}
-
-function tuckHead(skin: Skin) {
-  const g = new THREE.Group(), white = flat('#ece6d8'), black = flat('#1b1c26');
-  const ramp = ['#8d8a86', '#b5b0a8', '#d2ccc0', '#ece6d8', '#fffaf0'];
-  const stripes = painted(ramp, (x, y, front) => {
-    const ax = Math.abs(x);
-    if (!front) return ax < 0.85 ? skin.ramp[1] : '#ece6d8';
-    if (ax > 0.22 && ax < 0.6 && y > 0.18) return y > 0.62 && ax > 0.5 ? skin.ramp[1] : '#1b1c26';
-    return 0.6 + 0.25 * y - 0.2 * ax;
-  });
-  for (const s of [-1, 1]) g.add(box(.085, .085, .05, flat('#ffd467', { emissive: '#6b4a10' }), s * .17, .55, .33));
-  g.add(mesh(loft([{ y: 0, w: .24, d: .22 }, { y: .16, w: .36, d: .32 }, { y: .5, w: .4, d: .36 },
-    { y: .78, w: .33, d: .32 }, { y: .95, w: .17, d: .2 }]), stripes));
-  const snout = mesh(loft([{ y: 0, w: .25, d: .2 }, { y: .24, w: .18, d: .14 }, { y: .4, w: .11, d: .09 }], 8), white, 0, .3, .24);
-  snout.rotation.x = 1.42; g.add(snout);
-  g.add(box(.17, .13, .1, black, 0, .38, .67), box(.2, .035, .3, black, 0, .235, .5));
-  for (const s of [-1, 1]) {
-    g.add(mesh(new THREE.IcosahedronGeometry(.13, 0), black, s * .33, .86, -.04));
-    g.add(mesh(new THREE.IcosahedronGeometry(.07, 0), white, s * .34, .89, .06));
-  }
-  return g;
-}
-
 export interface Hero { root: THREE.Group; /** `swing` is 1 with the right arm raised to strike, and -1 at the end of the blow. */ animate(time: number, flex: number, swing?: number): void }
 
-export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Looks = plainLooks()): Hero {
-  const skin = { ...SKINS[kind], ...(looks.beard && BEARDS[looks.beard]) }, fur = looks.fur && FURS[looks.fur];
-  if (kind === 'tuck' && fur) skin.ramp = fur;
+export function buildHero(who: Who, p: Physique, gear: Equipped, looks: Looks = plainLooks()): Hero {
+  const kind = who.hero, female = who.sex === 'female', human = isHuman(kind);
+  const skin = { ...skinOf(who), ...(human && looks.beard && BEARDS[looks.beard]) }, fur = looks.fur && FURS[looks.fur];
+  if (!human && fur) skin.ramp = fur;
   const root = new THREE.Group(), upper = new THREE.Group();
   root.add(upper);
   const { chest, back, shoulders, arms, legs, core, cardio } = p;
 
-  const chestW = .56 + .36 * back + .24 * chest;
+  // The female build grows just as much, on a narrower frame.
+  const slim = female ? .9 : 1, chestW = female ? .51 + .33 * back + .16 * chest : .56 + .36 * back + .24 * chest;
+  const neck = mix(.15, .27, back) * (female ? .82 : 1), bust = female ? .1 : 0;
   upper.add(mesh(loft([
     { y: 2.55, w: mix(.42, .54, core), d: mix(.29, .37, core) },
-    { y: 2.95, w: mix(.4, .55, core), d: mix(.26, .35, core) },
-    { y: 3.4, w: mix(.46, .6, core) + .2 * back, d: .29 + .1 * back, f: .05 * core },
-    { y: 3.8, w: chestW, d: .32 + .16 * back, f: .03 + .24 * chest },
-    { y: 4.15, w: chestW * 1.03, d: .31 + .16 * back, f: .02 + .22 * chest },
+    { y: 2.95, w: mix(.4, .55, core) * slim, d: mix(.26, .35, core) },
+    { y: 3.4, w: (mix(.46, .6, core) + .2 * back) * (female ? .94 : 1), d: .29 + .1 * back, f: .05 * core },
+    { y: 3.8, w: chestW, d: .32 + .16 * back, f: .03 + bust + (.24 - bust) * chest },
+    { y: 4.15, w: chestW * 1.03, d: .31 + .16 * back, f: .02 + bust * .5 + (.22 - bust) * chest },
     { y: 4.42, w: chestW * .82, d: .26 + .13 * back, f: .06 * chest },
     { y: 4.62, w: .27 + .2 * back, d: .2 + .1 * back },
-    { y: 4.9, w: mix(.15, .27, back), d: mix(.15, .25, back) },
-  ], 14), painted(skin.ramp, torsoPaint(p), 128, 80)));
+    { y: 4.9, w: neck, d: neck * .95 },
+  ], 14), painted(skin.ramp, torsoPaint(p, skin.belly, female ? [skin.kilt[1], skin.kilt[0]] : undefined), 128, 80)));
 
-  const head = kind === 'bram' ? bramHead(skin, !(gear.head && COVERS_HAIR.has(gear.head)) && !(looks.hat && COVERS_HAIR_TOO.has(looks.hat))) : tuckHead(skin);
+  const bare = !(gear.head && COVERS_HAIR.has(gear.head)) && !(looks.hat && COVERS_HAIR_TOO.has(looks.hat));
+  const head = headModel(who, skin, bare, gear.head === 'rams' || gear.head === 'antlers' || gear.head === 'boarhood' || gear.head === 'mask');
   if (looks.hat) head.add(hatModel(looks.hat));
   if (looks.face) head.add(faceModel(looks.face, kind));
   if (gear.head) head.add(relicModel(gear.head));
@@ -140,28 +91,28 @@ export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Lo
   head.scale.setScalar(1.16);
   upper.add(head);
 
-  const fit: Fit = { kind, back, chestW, neck: mix(.2, .33, back), wrist: mix(.105, .29, arms), fist: mix(.13, .2, arms) };
+  const fit: Fit = { kind, back, chestW, neck: mix(.2, .33, back) * (female ? .88 : 1), wrist: mix(.105, .29, arms) * slim, fist: mix(.13, .2, arms) * slim };
   if (looks.back) upper.add(backModel(looks.back, fit));
   let held: THREE.Group | undefined;
   const joints: { s: number; shoulder: THREE.Group; elbow: THREE.Group }[] = [];
   for (const s of [-1, 1]) {
     const shoulder = new THREE.Group(), elbow = new THREE.Group();
     shoulder.position.set(s * (chestW * .9 + .1 + .16 * shoulders), 4.2, 0);
-    const dr = .19 + .27 * shoulders;
+    const dr = (.19 + .27 * shoulders) * slim;
     const delt = mesh(loft([{ y: -.95, w: .45, d: .45 }, { y: -.35, w: .95, d: .95 }, { y: .3, w: .92, d: .92 }, { y: .85, w: .4, d: .45 }], 8),
       painted(skin.ramp, limbPaint(shoulders, .6), 48, 32));
     delt.scale.set(dr, dr * 1.12, dr);
     shoulder.add(delt);
-    const r = mix(.125, .37, arms);
+    const r = mix(.125, .37, arms) * slim;
     shoulder.add(mesh(loft([{ y: -1.05, w: r * .72, d: r * .74 }, { y: -.75, w: r * .98, d: r, f: r * .12 },
       { y: -.45, w: r, d: r, f: r * .2 }, { y: 0, w: r * .82, d: r * .85 }], 8), painted(skin.ramp, limbPaint(arms, .5), 64, 40)));
     elbow.position.y = -1;
-    const fr = mix(.105, .29, arms);
+    const fr = fit.wrist;
     elbow.add(mesh(loft([{ y: -.92, w: fr * .55, d: fr * .55 }, { y: -.5, w: fr * .86, d: fr * .86 }, { y: -.2, w: fr * 1.06, d: fr },
       { y: .06, w: fr * .82, d: fr * .85 }], 8), painted(skin.ramp, limbPaint(arms * .8, .7), 64, 40)));
     elbow.add(mesh(loft([{ y: -.93, w: fr * .72, d: fr * .72 }, { y: -.62, w: fr * .95, d: fr * .95 }], 8), flat(skin.belt)));
-    const h = mix(.13, .2, arms);
-    elbow.add(box(h * 1.3, h * 1.7, h * 1.5, flat(skin.ramp[kind === 'tuck' ? 1 : 3]), 0, -.92 - h * .75, 0));
+    const h = fit.fist;
+    elbow.add(box(h * 1.3, h * 1.7, h * 1.5, flat(skin.ramp[skin.hand]), 0, -.92 - h * .75, 0));
     if (looks.hands) elbow.add(handModel(looks.hands, fit));
     if (gear.hand && s === 1) {
       held = relicModel(gear.hand);
@@ -182,7 +133,7 @@ export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Lo
   }
 
   const weave = weaveOf(looks.outfit) ?? check(...skin.kilt);
-  const hem = Math.max(.6, mix(.23, .34, legs) + mix(.17, .37, legs) + .1), waist = mix(.45, .58, core);
+  const hem = Math.max(.6, mix(.23, .34, legs) + mix(.17, .37, legs) + .1), waist = mix(.45, .58, core) * (female ? .95 : 1);
   if (looks.outfit === 'trousers') {
     root.add(mesh(loft([{ y: 2.02, w: hem * .8, d: hem * .6 }, { y: 2.3, w: hem * .93, d: hem * .72 }, { y: 2.68, w: waist, d: waist * .72 }], 14), painted(LEATHER, (x, y) => .5 + .2 * y - .15 * Math.abs(x), 64, 24)));
   } else {
@@ -199,14 +150,12 @@ export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Lo
     charm.position.set(-.27, 2.3, hem * .74 + .06); charm.rotation.x = -.08; charm.scale.setScalar(.8); root.add(charm);
   }
 
-  if (kind === 'tuck' && looks.back !== 'cloak' && looks.back !== 'mantle') {
-    const tail = mesh(loft([{ y: -.8, w: .06, d: .06 }, { y: -.4, w: .2, d: .16 }, { y: 0, w: .13, d: .12 }], 7), flat(skin.ramp[3]), 0, 2.3, -.45);
-    tail.rotation.x = .9; root.add(tail);
-  }
+  const tail = looks.back === 'cloak' || looks.back === 'mantle' ? null : tailModel(kind, skin);
+  if (tail) root.add(tail);
 
   // Whatever is worn on the back takes the place of the travelling gear.
   if (cardio > .33 && !['cape', 'cloak', 'mantle'].includes(looks.back ?? '')) {
-    const cloth = flat(skin.kilt[0]), nw = mix(.2, .33, back);
+    const cloth = flat(skin.kilt[0]), nw = fit.neck;
     upper.add(mesh(loft([{ y: 4.66, w: nw + .12, d: nw + .1 }, { y: 4.84, w: nw + .08, d: nw + .06 }], 9), cloth));
     const end = box(.2, .62, .08, cloth, -.42, 4.38, .4 + .2 * back + .16 * chest); end.rotation.set(-.12, 0, -.15); upper.add(end);
   }

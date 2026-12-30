@@ -1,4 +1,5 @@
 import { BUILDINGS, MATERIALS, MAX_TIER, emptyHold, type Hold } from './game/hold';
+import { SEXES, heroIds } from './game/heroes';
 import { bossRelics } from './game/bosses';
 import { RELIC_PRICE, decorIds, type DecorPurchase, type Trade } from './game/trade';
 import { LOOKS, LOOK_SLOTS, hasLook, lookIds, plainLooks, type Purchase } from './game/looks';
@@ -12,10 +13,10 @@ export function parseSave(text: string): Save {
   let d: any;
   try { d = JSON.parse(text); } catch { throw new BadSave("That file isn't an Ironhold backup."); }
   if (typeof d !== 'object' || d === null || !('version' in d) || !Array.isArray(d.log)) throw new BadSave("That file isn't an Ironhold backup.");
-  if (typeof d.version === 'number' && d.version > 6) throw new BadSave('That backup is from a newer version of Ironhold. Update the game first.');
+  if (typeof d.version === 'number' && d.version > 7) throw new BadSave('That backup is from a newer version of Ironhold. Update the game first.');
   const damaged = () => new BadSave('That backup is damaged, so nothing was changed.');
   const time = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (![1, 2, 3, 4, 5, 6].includes(d.version) || !['bram', 'tuck'].includes(d.hero) || !Number.isInteger(d.target) || d.target < 1 || d.target > 7
+  if (![1, 2, 3, 4, 5, 6, 7].includes(d.version) || !heroIds.includes(d.hero) || (d.version >= 7 && !SEXES.includes(d.sex)) || !Number.isInteger(d.target) || d.target < 1 || d.target > 7
     || !time(d.createdAt) || !(d.backedUpAt === null || time(d.backedUpAt))) throw damaged();
   const days = new Set<string>();
   const log = d.log.map((e: any): Session => {
@@ -68,7 +69,7 @@ export function parseSave(text: string): Save {
     }
   }
   // The shop arrived in version 4.
-  const save: Save = { version: 6, hero: d.hero, target: d.target, createdAt: d.createdAt, backedUpAt: d.backedUpAt, log, hold, found, equipped,
+  const save: Save = { version: 7, hero: d.hero, sex: d.sex ?? 'male', target: d.target, createdAt: d.createdAt, backedUpAt: d.backedUpAt, log, hold, found, equipped,
     bought: [], looks: plainLooks(), hidden: [],
     traded, decor, packed: decorIds.filter(id => d.packed?.includes(id) && decor.some(p => p.id === id)) };
   if (d.version < 4) return save;

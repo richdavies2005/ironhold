@@ -1,6 +1,7 @@
 import { MATERIAL_FOR, emptyHold, type Hold, type Stock } from './hold';
 import { plainLooks, type Looks, type Purchase } from './looks';
 import type { DecorId, DecorPurchase, Trade } from './trade';
+import type { HeroKind, Sex } from './heroes';
 import { hitFor } from './bosses';
 import { keepOwned, nothingEquipped, trainingBonus, type Equipped, type RelicId, type Slot } from './relics';
 
@@ -10,7 +11,6 @@ export const MUSCLES = ['chest', 'back', 'shoulders', 'arms', 'legs', 'core'] as
 export const GROUPS = [...MUSCLES, 'cardio'] as const;
 export type Muscle = (typeof MUSCLES)[number];
 export type Group = (typeof GROUPS)[number];
-export type HeroKind = 'bram' | 'tuck';
 
 /** `day` is fixed when you check in, so travelling between time zones never rewrites history. */
 export interface Session {
@@ -23,8 +23,9 @@ export interface Session {
   hit?: number;
 }
 export interface Save {
-  version: 6;
+  version: 7;
   hero: HeroKind;
+  sex: Sex;
   /** Sessions a week you're aiming for. */
   target: number;
   createdAt: number;
@@ -68,8 +69,8 @@ export function weekKey(day: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-export const newSave = (hero: HeroKind, target: number, now: number): Save =>
-  ({ version: 6, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
+export const newSave = (hero: HeroKind, target: number, now: number, sex: Sex = 'male'): Save =>
+  ({ version: 7, hero, sex, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
     bought: [], looks: plainLooks(), hidden: [], traded: [], decor: [], packed: [] });
 
 export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === dayKey(now));

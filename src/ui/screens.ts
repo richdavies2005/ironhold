@@ -1,30 +1,37 @@
 import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, madeBy, perDay, productionDays, total, trophies,
   type BuildingId, type Material, type Stock } from '../game/hold';
 import { BOSSES, SPOILS, hitFor, isOpen, siege, type Fight, type Siege } from '../game/bosses';
+import { SEXES, heroIds, nameOf, speciesOf, type Who } from '../game/heroes';
 import { DECOR, decorIds, hasDecor, stall, type DecorId } from '../game/trade';
 import { LOOKS, fits, hasLook, lookIds, payment, wornLooks, type LookId, type LookSlot } from '../game/looks';
 import { DUPLICATE_VALUE, SLOTS, chestsWaiting, nextChest, owns, relicIds, relics, streak,
   type ChestKind, type Effect, type Opened, type Rarity, type RelicId } from '../game/relics';
 import { icon } from './icons';
 import { GROUPS, MAX_LEVEL, backupDue, levelFor, levelProgress, sessionsThisWeek, trainedToday, xpTotals,
-  type Group, type HeroKind, type Reward, type Save } from '../game/rules';
+  type Group, type Reward, type Save } from '../game/rules';
 
-export const HERO_NAMES: Record<HeroKind, string> = { bram: 'Bram', tuck: 'Tuck' };
 const GROUP_NAMES: Record<Group, string> = { chest: 'Chest', back: 'Back', shoulders: 'Shoulders', arms: 'Arms', legs: 'Legs', core: 'Core', cardio: 'Cardio' };
 
 const toggle = (key: string, value: string | number, label: string, on: boolean) =>
   `<button type="button" data-${key}="${value}" aria-pressed="${on}">${label}</button>`;
 const act = (name: string, label: string, cls = '') => `<button type="button" data-act="${name}" class="${cls}">${label}</button>`;
-const heroPicker = (hero: HeroKind) =>
-  `<div class="row" role="group" aria-label="Hero">${(['bram', 'tuck'] as const).map(k => toggle('hero', k, HERO_NAMES[k], hero === k)).join('')}</div>`;
+type Portrait = (w: Who) => string;
+const heroPicker = (w: Who, portrait: Portrait) => `<div class="row" role="group" aria-label="Male or female">${SEXES.map(x => toggle('sex', x, x === 'male' ? 'Male' : 'Female', x === w.sex)).join('')}</div>
+  <div class="tiles" role="group" aria-label="Character">${heroIds.map(hero => { const t = { hero, sex: w.sex }; return `<button type="button" class="tile look" data-hero="${hero}" aria-pressed="${hero === w.hero}" aria-label="${nameOf(t)}, ${speciesOf(t)}"><img src="${portrait(t)}" alt=""></button>`; }).join('')}</div>`;
+export const character = (s: Save, portrait: Portrait) => `<section>
+  <div class="week" aria-live="polite"><h2>${nameOf(s)}</h2><span class="price">${capital(speciesOf(s))}</span></div>
+  ${heroPicker(s, portrait)}
+  <p>Your muscles, looks and relics carry over.</p>
+  ${act('chosen', 'Done', 'big')}</section>`;
+const capital = (t: string) => t[0].toUpperCase() + t.slice(1);
 const targetPicker = (target: number) =>
   `<div class="row tight" role="group" aria-label="Sessions a week">${[1, 2, 3, 4, 5, 6, 7].map(n => toggle('target', n, String(n), n === target)).join('')}</div>`;
 
-export const welcome = (hero: HeroKind, target: number, inSafari: boolean) => `<section>
+export const welcome = (w: Who, target: number, inSafari: boolean, portrait: Portrait) => `<section>
   ${inSafari ? '<p class="tip">First, tap Share, then Add to Home Screen, and play from there. Progress made in Safari stays in Safari.</p>' : ''}
-  <h2>Choose your hero</h2>${heroPicker(hero)}
+  <h2>Choose your hero</h2>${heroPicker(w, portrait)}
   <h2>Sessions a week</h2>${targetPicker(target)}
-  <p>You can change both later.</p>
+  <p>You can change both later in Settings.</p>
   ${act('begin', 'Begin', 'big')}
   ${act('import', 'Restore a backup', 'link')}</section>`;
 
@@ -103,7 +110,7 @@ export function stats(s: Save) {
 }
 
 export const settings = (s: Save, message: string, sound: boolean) => `<section>
-  <h2>Hero</h2>${heroPicker(s.hero)}
+  <h2>Character</h2><button type="button" class="pick" data-act="character"><span>${nameOf(s)}, ${speciesOf(s)}</span><small>Change</small></button>
   <h2>Sessions a week</h2>${targetPicker(s.target)}
   <div class="row side"><h2>Sound</h2>${toggle('sound', 'on', 'On', sound)}${toggle('sound', 'off', 'Off', !sound)}</div>
   <h2>Save</h2><div class="row">${act('export', 'Back up')}${act('import', 'Restore')}</div>
@@ -111,7 +118,7 @@ export const settings = (s: Save, message: string, sound: boolean) => `<section>
 
 export const confirmRestore = (s: Save) => `<section>
   <h2>Restore this backup?</h2>
-  <p>${HERO_NAMES[s.hero]}, ${s.log.length} ${s.log.length === 1 ? 'session' : 'sessions'}${s.log.length ? `, last on ${s.log.at(-1)!.day}` : ''}. It replaces the progress on this device.</p>
+  <p>${nameOf(s)}, ${s.log.length} ${s.log.length === 1 ? 'session' : 'sessions'}${s.log.length ? `, last on ${s.log.at(-1)!.day}` : ''}. It replaces the progress on this device.</p>
   <div class="row split">${act('cancel', 'Cancel')}${act('restore', 'Restore', 'big')}</div></section>`;
 
 export const nav = (current: string) => `<nav>${(['home', 'hold', 'relics', 'stats'] as const).map(t =>
@@ -203,7 +210,7 @@ export function relicsPage(s: Save, chosen: RelicId | null, picture: (id: RelicI
 }
 
 const LOOK_SLOT_NAMES: Record<LookSlot, string> =
-  { hat: 'Hat', face: 'Face', back: 'Back', outfit: 'Outfit', hands: 'Hands', belt: 'Belt', beard: 'Beard colour', fur: 'Fur colour', pet: 'Companion' };
+  { hat: 'Hat', face: 'Face', back: 'Back', outfit: 'Outfit', hands: 'Hands', belt: 'Belt', beard: 'Hair colour', fur: 'Colour', pet: 'Companion' };
 type LookPicture = (id: LookId) => string;
 function lookTile(s: Save, id: LookId, chosen: LookId | null, picture: LookPicture, cls: string, label: string) {
   const on = wornLooks(s)[LOOKS[id].slot] === id;

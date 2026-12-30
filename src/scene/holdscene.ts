@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BUILDINGS, type BuildingId } from '../game/hold';
-import type { HeroKind } from '../game/rules';
+import type { Who } from '../game/heroes';
 import { DECOR, decorIds, type DecorId } from '../game/trade';
 import type { BossId } from '../game/bosses';
 import { makeBoss } from './bossmodels';
@@ -18,7 +18,7 @@ const SPOTS: Record<Exclude<BuildingId, 'walls'>, [x: number, z: number, turn: n
 /** Anything in the hold that can be tapped. */
 export type Spot = BuildingId | 'shop' | 'boss';
 export interface HoldView {
-  tiers: Record<BuildingId, number>; trophies: number; hero: HeroKind; boss: BossId;
+  tiers: Record<BuildingId, number>; trophies: number; hero: Who; boss: BossId;
   /** Buildings whose boss is still standing are left out. */
   open(id: BuildingId): boolean;
   decor: readonly DecorId[];
@@ -61,7 +61,7 @@ export class HoldScene {
       this.built.set(id, { key, b, pop: id === celebrate ? 1 : 0, scale: id === 'walls' ? 1 : SCALE });
     }
     for (const id of decorIds) {
-      const key = decor.includes(id) ? hero : '', old = this.built.get(id);
+      const key = decor.includes(id) ? hero.hero + hero.sex : '', old = this.built.get(id);
       if ((old?.key ?? '') === key) continue;
       if (old) { dispose(old.b.root); this.built.delete(id); }
       if (!key) continue;
