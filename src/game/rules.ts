@@ -1,5 +1,6 @@
 import { MATERIAL_FOR, emptyHold, type Hold, type Stock } from './hold';
 import { plainLooks, type Looks, type Purchase } from './looks';
+import type { DecorId, DecorPurchase, Trade } from './trade';
 import { keepOwned, nothingEquipped, trainingBonus, type Equipped, type RelicId, type Slot } from './relics';
 
 /** The rules of Ironhold. Pure functions: every screen is worked out from the save and the current time. */
@@ -19,7 +20,7 @@ export interface Session {
   bonus?: Partial<Stock>;
 }
 export interface Save {
-  version: 4;
+  version: 5;
   hero: HeroKind;
   /** Sessions a week you're aiming for. */
   target: number;
@@ -35,6 +36,11 @@ export interface Save {
   looks: Looks;
   /** Relics worn for their bonus but not drawn. */
   hidden: Slot[];
+  /** Relics bought from the shop, at most one a week. */
+  traded: Trade[];
+  decor: DecorPurchase[];
+  /** Decorations owned but put away. */
+  packed: DecorId[];
 }
 
 export const MAX_LEVEL = 50;
@@ -60,8 +66,8 @@ export function weekKey(day: string): string {
 }
 
 export const newSave = (hero: HeroKind, target: number, now: number): Save =>
-  ({ version: 4, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
-    bought: [], looks: plainLooks(), hidden: [] });
+  ({ version: 5, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
+    bought: [], looks: plainLooks(), hidden: [], traded: [], decor: [], packed: [] });
 
 export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === dayKey(now));
 
@@ -82,7 +88,7 @@ export function canUndo(s: Save, now: number): boolean {
 export function undo(s: Save, now: number): Save {
   if (!canUndo(s, now)) return s;
   const log = s.log.slice(0, -1), found = s.found.slice(0, log.length);
-  return { ...s, log, found, equipped: keepOwned(s.equipped, found) };
+  return keepOwned({ ...s, log, found });
 }
 
 export const sessionsThisWeek = (s: Save, now: number) => {

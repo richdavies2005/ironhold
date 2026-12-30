@@ -109,7 +109,7 @@ const PREFER_NEW = .4;
 export const DUPLICATE_VALUE: Record<Rarity, number> = { common: 20, rare: 35, epic: 60, legendary: 100 };
 
 /** Seeded, so undoing and redoing a check-in can't be used to try for a better chest. */
-function rng(seed: number, index: number) {
+export function rng(seed: number, index: number) {
   let a = (Math.imul(seed >>> 0, 2654435761) ^ Math.floor(seed / 2 ** 32) ^ Math.imul(index + 1, 1597334677)) >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -121,7 +121,7 @@ function rng(seed: number, index: number) {
 
 export const chestsWaiting = (s: Save) => s.log.length - s.found.length;
 export const nextChest = (s: Save): ChestKind | null => chestKinds(s.log)[s.found.length] ?? null;
-export const owns = (s: Save, id: RelicId) => s.found.includes(id);
+export const owns = (s: Save, id: RelicId) => s.found.includes(id) || s.traded.some(t => t.id === id);
 
 export interface Opened { save: Save; relic: RelicId; kind: ChestKind; isNew: boolean }
 export function openChest(s: Save): Opened | null {
@@ -138,9 +138,12 @@ export function openChest(s: Save): Opened | null {
   return { save: { ...s, found: [...s.found, relic] }, relic, kind, isNew: !owns(s, relic) };
 }
 
-/** Materials from every duplicate found so far. */
-export function duplicateMaterials(found: readonly RelicId[]): Partial<Stock> {
-  const seen = new Set<RelicId>(), out: Partial<Stock> = {};
+/**
+ * Materials from every duplicate found so far. The shop only sells relics you don't have,
+ * so any chest holding one you bought came later and is a duplicate.
+ */
+export function duplicateMaterials(found: readonly RelicId[], traded: readonly RelicId[] = []): Partial<Stock> {
+  const seen = new Set<RelicId>(traded), out: Partial<Stock> = {};
   for (const id of found) {
     if (seen.has(id)) { const { material: m, rarity } = relics()[id]; out[m] = (out[m] ?? 0) + DUPLICATE_VALUE[rarity]; }
     seen.add(id);
@@ -155,5 +158,5 @@ export function toggleEquip(s: Save, id: RelicId, now: number): Save {
   return { ...collect(s, now), equipped: { ...s.equipped, [slot]: s.equipped[slot] === id ? null : id } };
 }
 /** Takes off anything that is no longer owned, after an undo. */
-export const keepOwned = (e: Equipped, found: readonly RelicId[]): Equipped =>
-  Object.fromEntries(SLOTS.map(k => [k, e[k] && found.includes(e[k]) ? e[k] : null])) as Equipped;
+export const keepOwned = (s: Save): Save =>
+  ({ ...s, equipped: Object.fromEntries(SLOTS.map(k => { const id = s.equipped[k]; return [k, id && owns(s, id) ? id : null]; })) as Equipped });

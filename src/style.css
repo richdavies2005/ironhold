@@ -84,6 +84,8 @@ section .common { color: #7fcf9f; } section .rare { color: #7dbdec; } section .e
 .detail .pay { background: #a63a2c; }
 .price { color: var(--gold); }
 .relics button { font-size: 20px; }
+.ware { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: center; }
+.ware .tile { display: block; aspect-ratio: 1; border: 3px solid; }
 @media (max-height: 700px) {
   body { grid-template-rows: minmax(180px, 1fr) minmax(0, auto); }
   .tiles { gap: 4px; } .detail { min-height: 84px; } .try { min-height: 134px; } .short { min-height: 58px; }

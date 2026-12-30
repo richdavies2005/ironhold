@@ -1,6 +1,7 @@
 import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, madeBy, perDay, productionDays, total, trophies,
   type BuildingId, type Material, type Stock } from '../game/hold';
-import { LOOKS, fits, hasLook, lookIds, quote, wornLooks, type LookId, type LookSlot } from '../game/looks';
+import { DECOR, decorIds, hasDecor, stall, type DecorId } from '../game/trade';
+import { LOOKS, fits, hasLook, lookIds, payment, wornLooks, type LookId, type LookSlot } from '../game/looks';
 import { DUPLICATE_VALUE, SLOTS, chestsWaiting, nextChest, owns, relicIds, relics, streak,
   type ChestKind, type Effect, type Opened, type Rarity, type RelicId } from '../game/relics';
 import { icon } from './icons';
@@ -177,20 +178,55 @@ function lookTile(s: Save, id: LookId, chosen: LookId | null, picture: LookPictu
   return `<button type="button" class="tile look ${cls}${on ? ' on' : ''}" data-look="${id}" aria-pressed="${id === chosen}" aria-label="${LOOKS[id].name}, ${on ? 'wearing' : label}"><img src="${picture(id)}" alt=""></button>`;
 }
 
-export function shop(s: Save, chosen: LookId | null, confirming: boolean, message: string, picture: LookPicture) {
-  const have = total(balance(s)), ids = lookIds.filter(id => LOOKS[id].price && fits(id, s.hero));
-  const detail = () => {
-    if (!chosen) return `<h2>The shop</h2><p>Tap a look to try it on. You have ${have} materials to spend.</p>`;
-    const l = LOOKS[chosen], mine = hasLook(s, chosen), cost = quote(s, chosen), on = wornLooks(s)[l.slot] === chosen;
-    const top = `<div class="week"><h2>${l.name}</h2><span class="price">${mine ? 'Owned' : l.price}</span></div>`;
-    if (mine) return `${top}<p>${message || `${LOOK_SLOT_NAMES[l.slot]}. ${on ? "You're wearing this." : 'In your wardrobe.'}`}</p>${act('dress', on ? 'Take off' : 'Wear')}`;
-    if (!cost) return `${top}<p>${LOOK_SLOT_NAMES[l.slot]}. You need ${l.price! - have} more materials. Training earns them.</p>`;
-    if (confirming) return `${top}<p>This spends ${list(cost)}. You can't return it.</p><div class="row split">${act('unsure', 'Cancel')}${act('pay', 'Confirm', 'pay')}</div>`;
-    return `${top}<p>${LOOK_SLOT_NAMES[l.slot]}. You have ${have} materials to spend.</p>${act('buy', `Buy for ${l.price}`, 'pay')}`;
-  };
-  return `<section><div class="detail try" aria-live="polite">${detail()}</div>
-    <div class="tiles seven">${ids.map(id => lookTile(s, id, chosen, picture, hasLook(s, id) ? 'mine' : LOOKS[id].price! > have ? 'dear' : '', hasLook(s, id) ? 'owned' : `${LOOKS[id].price} materials`)).join('')}</div>
-    ${act('leave', 'Back to the hold', 'link')}</section>`;
+export type Section = 'looks' | 'relic' | 'decor';
+export interface ShopView { section: Section; look: LookId | null; decor: DecorId | null; confirming: boolean; /** Shown once, right after buying. */ bought: string }
+interface Pictures { look: LookPicture; relic: (id: RelicId) => string; decor: (id: DecorId) => string }
+
+/** Price, then what it would take, then the purchase. */
+function saleBox(s: Save, name: string, price: number, about: string, confirming: boolean) {
+  const have = total(balance(s)), cost = payment(balance(s), price);
+  const top = `<div class="week"><h2>${name}</h2><span class="price">${price}</span></div>`;
+  if (!cost) return `${top}<p>${about} You need ${price - have} more materials.</p>`;
+  if (confirming) return `${top}<p>This spends ${list(cost)}. You can't return it.</p><div class="row split">${act('unsure', 'Cancel')}${act('pay', 'Confirm', 'pay')}</div>`;
+  return `${top}<p>${about} You have ${have} materials.</p>${act('buy', `Buy for ${price}`, 'pay')}`;
+}
+const ownedBox = (name: string, line: string, button: string) =>
+  `<div class="week"><h2>${name}</h2><span class="price">Owned</span></div><p>${line}</p>${button}`;
+
+function looksForSale(s: Save, v: ShopView, picture: LookPicture) {
+  const have = total(balance(s)), ids = lookIds.filter(id => LOOKS[id].price && fits(id, s.hero)), l = v.look && LOOKS[v.look];
+  const on = !!l && wornLooks(s)[l.slot] === v.look;
+  const detail = !l ? `<h2>The shop</h2><p>Tap a look to try it on. You have ${have} materials to spend.</p>`
+    : hasLook(s, v.look!) ? ownedBox(l.name, v.bought || `${LOOK_SLOT_NAMES[l.slot]}. ${on ? "You're wearing this." : 'In your wardrobe.'}`, act('dress', on ? 'Take off' : 'Wear'))
+    : saleBox(s, l.name, l.price!, `${LOOK_SLOT_NAMES[l.slot]}.`, v.confirming);
+  return [detail, `<div class="tiles seven">${ids.map(id => lookTile(s, id, v.look, picture, hasLook(s, id) ? 'mine' : LOOKS[id].price! > have ? 'dear' : '', hasLook(s, id) ? 'owned' : `${LOOKS[id].price} materials`)).join('')}</div>`];
+}
+
+function relicForSale(s: Save, v: ShopView, now: number, picture: Pictures['relic']) {
+  const st = stall(s, now);
+  if (st.kind === 'none') return ['<h2>All sold out</h2><p>You have every relic the merchant can sell. Legendary relics only come from chests.</p>', ''];
+  const r = relics()[st.id], on = s.equipped[r.slot] === st.id;
+  const detail = st.kind === 'sold' ? ownedBox(r.name, `${v.bought || 'You bought this one.'} A new relic arrives on Monday.`, act('equip', on ? 'Take off' : 'Equip'))
+    : saleBox(s, r.name, st.price, `${SLOT_NAMES[r.slot]}.`, v.confirming);
+  return [detail, `<div class="ware"><span class="tile ${r.rarity}"><img src="${picture(st.id)}" alt=""></span>
+    <p><span class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}.</span> ${effectText(r.effect)}${st.kind === 'sale' ? ' Here until Monday.' : ''}</p></div>`];
+}
+
+function decorForSale(s: Save, v: ShopView, picture: Pictures['decor']) {
+  const have = total(balance(s)), d = v.decor && DECOR[v.decor], away = !!v.decor && s.packed.includes(v.decor);
+  const detail = !d ? `<h2>For the hold</h2><p>Tap a decoration to see it in place. You have ${have} materials to spend.</p>`
+    : hasDecor(s, v.decor!) ? ownedBox(d.name, v.bought || (away ? 'Put away for now.' : d.about), act('pack', away ? 'Put it out' : 'Put it away'))
+    : saleBox(s, d.name, d.price, d.about, v.confirming);
+  return [detail, `<div class="tiles">${decorIds.map(id => {
+    const mine = hasDecor(s, id), out = mine && !s.packed.includes(id);
+    return `<button type="button" class="tile look ${mine ? 'mine' : DECOR[id].price > have ? 'dear' : ''}${out ? ' on' : ''}" data-decor="${id}" aria-pressed="${id === v.decor}" aria-label="${DECOR[id].name}, ${mine ? 'owned' : `${DECOR[id].price} materials`}"><img src="${picture(id)}" alt=""></button>`;
+  }).join('')}</div>`];
+}
+
+export function shop(s: Save, v: ShopView, now: number, pictures: Pictures) {
+  const [detail, wares] = { looks: () => looksForSale(s, v, pictures.look), relic: () => relicForSale(s, v, now, pictures.relic), decor: () => decorForSale(s, v, pictures.decor) }[v.section]();
+  return `<section><div class="detail try" aria-live="polite">${detail}</div>${wares}</section>
+    <nav aria-label="Shop">${act('leave', 'Back')}${(['looks', 'relic', 'decor'] as const).map(k => toggle('section', k, { looks: 'Looks', relic: 'Relic', decor: 'Decor' }[k], k === v.section)).join('')}</nav>`;
 }
 
 export function wardrobe(s: Save, chosen: LookId | null, picture: LookPicture) {

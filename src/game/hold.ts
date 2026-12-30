@@ -57,9 +57,9 @@ export const costOf = (b: BuildingId, tier: number): Partial<Stock> =>
 function exact(s: Save): Stock {
   const xp = xpTotals(s.log), have = { ...s.hold.extra };
   for (const g of GROUPS) have[MATERIAL_FOR[g]] += xp[g];
-  const more = [duplicateMaterials(s.found), ...s.log.map(e => e.bonus ?? {})];
+  const more = [duplicateMaterials(s.found, s.traded.map(t => t.id)), ...s.log.map(e => e.bonus ?? {})];
   for (const add of more) for (const m of MATERIALS) have[m] += add[m] ?? 0;
-  for (const { paid } of s.bought) for (const m of MATERIALS) have[m] -= paid[m] ?? 0;
+  for (const { paid } of [...s.bought, ...s.traded, ...s.decor]) for (const m of MATERIALS) have[m] -= paid[m] ?? 0;
   for (const b of BUILDINGS) for (let t = 1; t <= s.hold.tiers[b]; t++) for (const m of NEEDS[b]) have[m] -= TIER_COST[t - 1];
   return have;
 }

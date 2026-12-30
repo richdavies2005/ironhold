@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { BUILDINGS, type BuildingId } from '../game/hold';
+import type { HeroKind } from '../game/rules';
+import { DECOR, decorIds, type DecorId } from '../game/trade';
 import { campfire, makeBuilding, type Building } from './buildings';
+import { decorShot, makeDecor } from './decor';
 import { cart } from './lookmodels';
 import { dispose, flat, mesh } from './lowpoly';
 import type { Shot } from './stage';
@@ -17,7 +20,7 @@ const CART: [x: number, z: number, turn: number] = [2.9, 4.7, -.35];
 /** The whole base. Buildings are only rebuilt when their tier or trophies change. */
 export class HoldScene {
   readonly root = new THREE.Group();
-  private built = new Map<BuildingId, { key: string; b: Building; pop: number }>();
+  private built = new Map<BuildingId | DecorId, { key: string; b: Building; pop: number; scale: number }>();
   private fire = campfire();
   private shop = cart();
 
@@ -32,7 +35,8 @@ export class HoldScene {
     this.root.add(yard, path, this.fire.root, this.shop.root);
   }
 
-  update(tiers: Record<BuildingId, number>, trophyCount: number, celebrate?: BuildingId) {
+  /** `placed` decorations are shown, and any others are cleared away. */
+  update(tiers: Record<BuildingId, number>, trophyCount: number, placed: readonly DecorId[], hero: HeroKind, celebrate?: BuildingId) {
     for (const id of BUILDINGS) {
       const key = `${tiers[id]} ${id === 'hall' ? trophyCount : ''}`, old = this.built.get(id);
       if (old?.key === key) continue;
@@ -44,25 +48,35 @@ export class HoldScene {
       }
       b.root.userData.id = id;
       this.root.add(b.root);
-      this.built.set(id, { key, b, pop: id === celebrate ? 1 : 0 });
+      this.built.set(id, { key, b, pop: id === celebrate ? 1 : 0, scale: id === 'walls' ? 1 : SCALE });
+    }
+    for (const id of decorIds) {
+      const key = placed.includes(id) ? hero : '', old = this.built.get(id);
+      if ((old?.key ?? '') === key) continue;
+      if (old) { dispose(old.b.root); this.built.delete(id); }
+      if (!key) continue;
+      const b = makeDecor(id, hero);
+      this.root.add(b.root);
+      this.built.set(id, { key, b, pop: 1, scale: 1 });
     }
   }
 
   animate(time: number, dt: number) {
     this.fire.animate(time); this.shop.animate(time);
-    for (const [id, e] of this.built) {
+    for (const e of this.built.values()) {
       e.b.animate(time);
       if (!e.pop) continue;
       e.pop = Math.max(0, e.pop - dt * 1.6);
       // Drops in short and wide, then springs up to height.
-      const s = id === 'walls' ? 1 : SCALE, k = Math.sin(e.pop * 9) * e.pop * .3;
+      const s = e.scale, k = Math.sin(e.pop * 9) * e.pop * .3;
       e.b.root.scale.set(s * (1 + k), s * (1 - k), s * (1 + k));
     }
   }
 
-  shot(id: BuildingId | null): Shot {
+  shot(id: BuildingId | DecorId | null): Shot {
+    if (id && id in DECOR) return decorShot(id as DecorId);
     if (!id || id === 'walls') return { x: 0, y: .3, z: -.3, w: 11.9, h: 10.2, pitch: .72 };
-    const [x, z] = SPOTS[id];
+    const [x, z] = SPOTS[id as keyof typeof SPOTS];
     return { x, y: 1, z, w: 4.6, h: 3.9, pitch: z > 0 ? .72 : .5 };
   }
 

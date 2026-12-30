@@ -1,4 +1,5 @@
 import { BUILDINGS, MATERIALS, MAX_TIER, emptyHold, type Hold } from './game/hold';
+import { RELIC_PRICE, decorIds, type DecorPurchase, type Trade } from './game/trade';
 import { LOOKS, LOOK_SLOTS, hasLook, lookIds, plainLooks, type Purchase } from './game/looks';
 import { SLOTS, nothingEquipped, relicIds, relics, type Equipped, type RelicId, type Slot } from './game/relics';
 import { GROUPS, type Group, type Save, type Session } from './game/rules';
@@ -10,10 +11,10 @@ export function parseSave(text: string): Save {
   let d: any;
   try { d = JSON.parse(text); } catch { throw new BadSave("That file isn't an Ironhold backup."); }
   if (typeof d !== 'object' || d === null || !('version' in d) || !Array.isArray(d.log)) throw new BadSave("That file isn't an Ironhold backup.");
-  if (typeof d.version === 'number' && d.version > 4) throw new BadSave('That backup is from a newer version of Ironhold. Update the game first.');
+  if (typeof d.version === 'number' && d.version > 5) throw new BadSave('That backup is from a newer version of Ironhold. Update the game first.');
   const damaged = () => new BadSave('That backup is damaged, so nothing was changed.');
   const time = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (![1, 2, 3, 4].includes(d.version) || !['bram', 'tuck'].includes(d.hero) || !Number.isInteger(d.target) || d.target < 1 || d.target > 7
+  if (![1, 2, 3, 4, 5].includes(d.version) || !['bram', 'tuck'].includes(d.hero) || !Number.isInteger(d.target) || d.target < 1 || d.target > 7
     || !time(d.createdAt) || !(d.backedUpAt === null || time(d.backedUpAt))) throw damaged();
   const days = new Set<string>();
   const log = d.log.map((e: any): Session => {
@@ -40,27 +41,40 @@ export function parseSave(text: string): Save {
   // Before version 3 there were no relics, so every past session has a chest waiting.
   let found: RelicId[] = [];
   const equipped: Equipped = nothingEquipped();
+  const paidOk = (p: any) => p && typeof p.paid === 'object' && p.paid !== null
+    && Object.entries(p.paid).every(([m, n]) => (MATERIALS as readonly string[]).includes(m) && time(n) && n > 0);
+  const unique = (ids: string[]) => new Set(ids).size === ids.length;
+  // The weekly relic and decorations arrived in version 5.
+  let traded: Trade[] = [], decor: DecorPurchase[] = [];
+  if (d.version >= 5) {
+    if (!Array.isArray(d.traded) || !Array.isArray(d.decor) || !Array.isArray(d.packed)
+      || !d.traded.every((t: any) => paidOk(t) && relicIds().includes(t.id) && RELIC_PRICE[relics()[t.id as RelicId].rarity] && /^\d{4}-\d\d-\d\d$/.test(t.week))
+      || !d.decor.every((p: any) => paidOk(p) && decorIds.includes(p.id))) throw damaged();
+    traded = d.traded.map((t: any) => ({ id: t.id, paid: { ...t.paid }, week: t.week }));
+    decor = d.decor.map((p: any) => ({ id: p.id, paid: { ...p.paid } }));
+    if (!unique(traded.map(t => t.id)) || !unique(traded.map(t => t.week)) || !unique(decor.map(p => p.id))) throw damaged();
+  }
   if (d.version >= 3) {
     if (!Array.isArray(d.found) || d.found.length > log.length || !d.found.every((id: RelicId) => relicIds().includes(id)) || !d.equipped) throw damaged();
     found = [...d.found];
     for (const k of SLOTS) {
       const id: RelicId | null = d.equipped[k];
       if (id === null) continue;
-      if (!found.includes(id) || relics()[id].slot !== k) throw damaged();
+      if (!(found.includes(id) || traded.some(t => t.id === id)) || relics()[id].slot !== k) throw damaged();
       equipped[k] = id;
     }
   }
   // The shop arrived in version 4.
-  const save: Save = { version: 4, hero: d.hero, target: d.target, createdAt: d.createdAt, backedUpAt: d.backedUpAt, log, hold, found, equipped,
-    bought: [], looks: plainLooks(), hidden: [] };
+  const save: Save = { version: 5, hero: d.hero, target: d.target, createdAt: d.createdAt, backedUpAt: d.backedUpAt, log, hold, found, equipped,
+    bought: [], looks: plainLooks(), hidden: [],
+    traded, decor, packed: decorIds.filter(id => d.packed?.includes(id) && decor.some(p => p.id === id)) };
   if (d.version < 4) return save;
   if (!Array.isArray(d.bought) || !d.looks || typeof d.looks !== 'object' || !Array.isArray(d.hidden)) throw damaged();
   save.bought = d.bought.map((p: any): Purchase => {
-    if (!p || !lookIds.includes(p.id) || LOOKS[p.id as Purchase['id']].price === undefined || !p.paid || typeof p.paid !== 'object'
-      || !Object.entries(p.paid).every(([m, n]) => (MATERIALS as readonly string[]).includes(m) && time(n) && n > 0)) throw damaged();
+    if (!paidOk(p) || !lookIds.includes(p.id) || LOOKS[p.id as Purchase['id']].price === undefined) throw damaged();
     return { id: p.id, paid: { ...p.paid } };
   });
-  if (new Set(save.bought.map(p => p.id)).size !== save.bought.length) throw damaged();
+  if (!unique(save.bought.map(p => p.id))) throw damaged();
   for (const k of LOOK_SLOTS) {
     const id = d.looks[k] ?? null;
     if (id === null) continue;

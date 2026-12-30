@@ -5,15 +5,17 @@ import './style.css';
 import * as h from './game/hold';
 import * as k from './game/looks';
 import * as q from './game/relics';
+import * as d from './game/trade';
 import * as r from './game/rules';
 import { exportSave, load, parseSave, store } from './save';
 import { buildHero, type Hero, type Physique } from './scene/hero';
 import { clamp, dispose, mix } from './scene/lowpoly';
 import * as THREE from 'three';
+import { decorModel } from './scene/decor';
 import { ChestScene, RARITY_COLOR, REVEAL_AT } from './scene/chest';
 import { HoldScene } from './scene/holdscene';
 import { cart, lookDisplay } from './scene/lookmodels';
-import { relicDisplay } from './scene/relicmodels';
+import { fitted, relicDisplay } from './scene/relicmodels';
 import { Stage, type Shot } from './scene/stage';
 import * as ui from './ui/screens';
 
@@ -48,6 +50,7 @@ let incoming: r.Save | null = null;
 let chosen: h.BuildingId | null = null;
 let relic: q.RelicId | null = null;
 let look: k.LookId | null = null, confirming = false, bought = '';
+let section: ui.Section = 'looks', decor: d.DecorId | null = null, offered: q.RelicId | null = null;
 let earned: k.LookId[] = [];
 let opened: q.Opened | null = null, veiled = false, revealing = 0;
 
@@ -57,14 +60,14 @@ const bodyOf = (s: r.Save | null): Physique => {
   const xp = r.xpTotals(s?.log ?? []);
   return Object.fromEntries(r.GROUPS.map(g => [g, r.sizeFor(r.levelFor(xp[g]))])) as Physique;
 };
-let hero: Hero | undefined, shown = '', holding = false, tall = false;
+let hero: Hero | undefined, shown = '', holding = false, tall = false, showing: q.Slot | null = null;
 const holdScene = new HoldScene();
 const chestScene = new ChestScene();
 const shopCart = cart();
 shopCart.root.position.set(2.5, 0, -2.6); shopCart.root.rotation.y = -.45;
 stage.scene.add(holdScene.root, chestScene.root, shopCart.root);
 const dressing = () => screen === 'shop' || screen === 'wardrobe';
-const atHold = () => screen === 'hold' || screen === 'building';
+const atHold = () => screen === 'hold' || screen === 'building' || (screen === 'shop' && section === 'decor');
 const view = () => (atHold() ? 'hold' : screen === 'chest' ? 'chest' : 'hero');
 
 const pictures = new Map<q.RelicId, string>();
@@ -85,18 +88,39 @@ function lookPicture(id: k.LookId): string {
   }
   return lookPictures.get(id)!;
 }
+const decorPictures = new Map<string, string>();
+function decorPicture(id: d.DecorId): string {
+  const key = id === 'statue' ? id + save!.hero : id;
+  if (!decorPictures.has(key)) {
+    const o = fitted(decorModel(id, save!.hero));
+    decorPictures.set(key, stage.icon(o, '#4d4250'));
+    dispose(o);
+  }
+  return decorPictures.get(key)!;
+}
+/** The relic for sale, while it's being shown on the hero. */
+const relicOnShow = () => { const st = save && screen === 'shop' && section === 'relic' ? d.stall(save, now()) : null; return st && st.kind !== 'none' ? st : null; };
+function updateHold(celebrate?: h.BuildingId) {
+  const placed = d.shownDecor(save!);
+  if (screen === 'shop' && decor && !d.hasDecor(save!, decor)) placed.push(decor);
+  holdScene.update(save!.hold.tiers, h.trophies(save!), placed, save!.hero, celebrate);
+}
 let turn = 0, flex = 0, flexUntil = 0, punch = 0, growing = 0;
 
 function showHero(kind: r.HeroKind, body: Physique) {
   const looks = save ? k.wornLooks(save) : k.plainLooks();
   // Trying on something you don't own yet.
   if (save && look && dressing() && !k.hasLook(save, look)) looks[k.LOOKS[look].slot] = look;
-  const gear = save ? k.shownRelics(save, looks) : q.nothingEquipped(), id = kind + JSON.stringify([body, gear, looks]);
+  const ware = relicOnShow(), wareSlot = ware && q.relics()[ware.id].slot;
+  if (wareSlot === 'head') looks.hat = null;
+  const gear = save ? k.shownRelics(save, looks) : q.nothingEquipped();
+  if (ware?.kind === 'sale') gear[wareSlot!] = ware.id;
+  const id = kind + JSON.stringify([body, gear, looks]);
   if (id === shown) return;
   shown = id;
   if (hero) dispose(hero.root);
   hero = buildHero(kind, body, gear, looks);
-  holding = !!gear.hand; tall = looks.hat === 'wizard';
+  holding = !!gear.hand; showing = wareSlot; tall = looks.hat === 'wizard';
   stage.scene.add(hero.root);
 }
 const syncHero = () => { clearInterval(growing); showHero(save?.hero ?? draft.hero, bodyOf(save)); };
@@ -129,7 +153,7 @@ function draw() {
     building: () => ui.building(save!, chosen!),
     relics: () => ui.relicsPage(save!, relic, picture),
     chest: () => ui.chest({ ...opened!, save: save! }, veiled),
-    shop: () => ui.shop(save!, look, confirming, bought, lookPicture),
+    shop: () => ui.shop(save!, { section, look, decor, confirming, bought }, t, { look: lookPicture, relic: picture, decor: decorPicture }),
     wardrobe: () => ui.wardrobe(save!, look, lookPicture),
     confirm: () => ui.confirmRestore(incoming!),
   };
@@ -140,9 +164,9 @@ function draw() {
   panel.innerHTML = notice + body[screen]() + (tabs ? ui.nav(screen) : '')
     + (debug ? `<p class="debug">${r.dayKey(t)} <button type="button" data-act="skip">Skip a day</button></p>` : '');
   panel.scrollTop = 0;
-  if (save && atHold()) holdScene.update(save.hold.tiers, h.trophies(save));
+  if (save && atHold()) updateHold();
   const kind = save?.hero ?? draft.hero;
-  caption.textContent = atHold() ? 'The hold' : screen === 'shop' ? 'The shop' : save ? `${ui.HERO_NAMES[kind]}, might ${r.might(r.xpTotals(save.log))}` : ui.HERO_NAMES[kind];
+  caption.textContent = screen === 'shop' ? 'The shop' : atHold() ? 'The hold' : save ? `${ui.HERO_NAMES[kind]}, might ${r.might(r.xpTotals(save.log))}` : ui.HERO_NAMES[kind];
   statusSeen = status();
 }
 /** What screens depend on besides taps: a new day, the undo window closing, and production. */
@@ -152,7 +176,7 @@ let statusSeen = '';
 function go(next: Screen) {
   const was = view(), dressed = dressing();
   screen = next; message = '';
-  if (dressed || dressing()) { look = null; confirming = false; turn = 0; syncHero(); }
+  if (dressed || dressing()) { look = decor = null; section = 'looks'; bought = ''; confirming = false; turn = 0; syncHero(); }
   if (was !== view()) turn = 0;
   draw();
 }
@@ -203,19 +227,26 @@ const actions: Record<string, () => void> = {
   build() {
     const before = save!, after = h.build(before, chosen!, now());
     message = '';
-    if (after !== before) { commit(after); holdScene.update(after.hold.tiers, h.trophies(after), chosen!); }
+    if (after !== before) { commit(after); updateHold(chosen!); }
     draw();
   },
   shop() { go('shop'); },
-  buy() { confirming = true; draw(); },
+  buy() { confirming = true; offered = relicOnShow()?.id ?? null; draw(); },
   unsure() { confirming = false; draw(); },
   pay() {
-    const after = k.buy(save!, look!);
+    // Monday came while the shop was open, so show the new relic instead of selling it unseen.
+    if (section === 'relic' && relicOnShow()?.id !== offered) { confirming = false; syncHero(); return draw(); }
+    const after = section === 'relic' ? d.buyRelic(save!, now()) : section === 'decor' ? d.buyDecor(save!, decor!) : k.buy(save!, look!);
     confirming = false; message = '';
-    if (after !== save) { commit(after); bought = "It's yours, and you're wearing it."; punch = 1; turn = 0; flexUntil = performance.now() + 1500; }
+    if (after !== save) {
+      commit(after);
+      bought = { looks: "It's yours, and you're wearing it.", relic: "It's yours.", decor: "It's yours, and it's in place." }[section];
+      punch = 1; turn = 0; if (section !== 'decor') flexUntil = performance.now() + 1500; }
     syncHero(); draw();
   },
   dress() { message = ''; bought = ''; commit(k.toggleLook(save!, look!)); syncHero(); draw(); },
+  equip() { const w = relicOnShow(); if (!w) return; message = bought = ''; commit(q.toggleEquip(save!, w.id, now())); syncHero(); draw(); },
+  pack() { message = bought = ''; commit(d.togglePacked(save!, decor!)); draw(); },
   leave() { chosen = null; go('hold'); },
   undo() { message = ''; if (h.canUndoCheckIn(save!, now())) commit(r.undo(save!, now())); syncHero(); draw(); },
   async export() {
@@ -237,7 +268,7 @@ const actions: Record<string, () => void> = {
 panel.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b) return;
-  const { act, tab, hero: kind, target, group, building, relic: tile, look: worn, show } = b.dataset;
+  const { act, tab, hero: kind, target, group, building, relic: tile, look: worn, show, section: part, decor: ornament } = b.dataset;
   if (act) return actions[act]();
   if (tab) return go(tab as Screen);
   if (tile) { relic = tile as q.RelicId; draw(); return panel.querySelector<HTMLElement>(`[data-relic=${tile}]`)?.focus({ preventScroll: true }); }
@@ -249,6 +280,15 @@ panel.addEventListener('click', e => {
     turn = k.LOOKS[id].slot === 'back' ? 2.6 : 0;
     syncHero(); draw();
     return panel.querySelector<HTMLElement>(`[data-look=${id}]`)?.focus({ preventScroll: true });
+  }
+  if (part) {
+    section = part as ui.Section; look = decor = null; confirming = false; bought = message = ''; turn = 0;
+    syncHero(); draw();
+    return panel.querySelector<HTMLElement>(`[data-section=${part}]`)?.focus({ preventScroll: true });
+  }
+  if (ornament) {
+    decor = ornament as d.DecorId; confirming = false; bought = message = ''; turn = 0; draw();
+    return panel.querySelector<HTMLElement>(`[data-decor=${ornament}]`)?.focus({ preventScroll: true });
   }
   if (show) {
     look = null; turn = 0; message = ''; commit(k.toggleRelicShown(save!, show as q.Slot)); syncHero(); draw();
@@ -300,7 +340,7 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerup', e => {
   dragX = null;
-  if (dragged > 6 || !(atHold() || screen === 'home')) return;
+  if (dragged > 6 || screen === 'shop' || !(atHold() || screen === 'home')) return;
   const box = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
   const tap = new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2);
   ray.setFromCamera(tap, stage.camera);
@@ -321,6 +361,7 @@ const CLOSE: Record<k.LookSlot, Shot> = {
   back: { x: 0, y: 3.4, z: 0, w: 4.6, h: 5.8, pitch: 0 }, outfit: { x: 0, y: 1.9, z: 0, w: 3.4, h: 3.4, pitch: 0 }, belt: { x: 0, y: 2.6, z: 0, w: 2.8, h: 2.2, pitch: 0 },
   hands: { x: 0, y: 2.7, z: 0, w: 4.4, h: 2.8, pitch: 0 }, pet: { x: -.3, y: 3.1, z: 0, w: 5, h: 6.6, pitch: 0 },
 };
+const RELIC_CLOSE: Record<q.Slot, Shot> = { head: { ...CLOSE.hat, h: 3.6 }, hand: { x: .4, y: 3.12, z: 0, w: 4.9, h: 6.6, pitch: 0 }, charm: CLOSE.belt };
 const shot: Shot = { x: 0, y: 3.12, z: 0, w: 4.9, h: 6.6, pitch: 0 };
 function frame(ms: number) {
   requestAnimationFrame(frame);
@@ -333,7 +374,7 @@ function frame(ms: number) {
   hero.root.visible = at !== 'chest';
   chestScene.root.visible = at === 'chest';
   if (at === 'chest') chestScene.animate(ms / 1000, dt);
-  shopCart.root.visible = screen === 'shop';
+  shopCart.root.visible = screen === 'shop' && !hold;
   if (screen === 'shop') shopCart.animate(ms / 1000);
   holdScene.root.visible = hold;
   if (hold) holdScene.animate(ms / 1000, dt);
@@ -349,8 +390,8 @@ function frame(ms: number) {
 
   // A raised weapon needs headroom.
   const lift = Math.max(holding ? flex * 1.5 : 0, tall ? .9 : 0);
-  let want: Shot = at === 'chest' ? chestScene.shot : hold ? holdScene.shot(screen === 'building' ? chosen : null)
-    : dressing() && look && flex < .1 ? CLOSE[k.LOOKS[look].slot] : { x: 0, y: 3.12 + lift / 2, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3 + lift, pitch: 0 };
+  let want: Shot = at === 'chest' ? chestScene.shot : hold ? holdScene.shot(screen === 'building' ? chosen : screen === 'shop' ? decor : null)
+    : dressing() && look && flex < .1 ? CLOSE[k.LOOKS[look].slot] : showing && flex < .1 ? RELIC_CLOSE[showing] : { x: 0, y: 3.12 + lift / 2, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3 + lift, pitch: 0 };
   if (hold) { const p = new THREE.Vector3(want.x, want.y, want.z).applyAxisAngle(THREE.Object3D.DEFAULT_UP, spin); want = { ...want, x: p.x, z: p.z }; }
   // Glide between shots, but cut when switching scene.
   const pace = same ? .22 : 1;
