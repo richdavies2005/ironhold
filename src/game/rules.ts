@@ -1,4 +1,5 @@
-import { emptyHold, type Hold } from './hold';
+import { MATERIAL_FOR, emptyHold, type Hold, type Stock } from './hold';
+import { keepOwned, nothingEquipped, trainingBonus, type Equipped, type RelicId } from './relics';
 
 /** The rules of Ironhold. Pure functions: every screen is worked out from the save and the current time. */
 
@@ -9,9 +10,15 @@ export type Group = (typeof GROUPS)[number];
 export type HeroKind = 'bram' | 'tuck';
 
 /** `day` is fixed when you check in, so travelling between time zones never rewrites history. */
-export interface Session { t: number; day: string; groups: Group[] }
+export interface Session {
+  t: number; day: string; groups: Group[];
+  /** The weekly target at the time. */
+  target: number;
+  /** Extra materials from relics worn at the time. */
+  bonus?: Partial<Stock>;
+}
 export interface Save {
-  version: 2;
+  version: 3;
   hero: HeroKind;
   /** Sessions a week you're aiming for. */
   target: number;
@@ -19,6 +26,9 @@ export interface Save {
   backedUpAt: number | null;
   log: Session[];
   hold: Hold;
+  /** The relic from each opened chest, oldest first. Session n earns chest n. */
+  found: RelicId[];
+  equipped: Equipped;
 }
 
 export const MAX_LEVEL = 50;
@@ -44,7 +54,7 @@ export function weekKey(day: string): string {
 }
 
 export const newSave = (hero: HeroKind, target: number, now: number): Save =>
-  ({ version: 2, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold() });
+  ({ version: 3, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped() });
 
 export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === dayKey(now));
 
@@ -52,14 +62,21 @@ export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === 
 export function checkIn(s: Save, groups: readonly Group[], now: number): Save {
   const ticked = GROUPS.filter(g => groups.includes(g));
   if (!ticked.length || trainedToday(s, now)) return s;
-  return { ...s, log: [...s.log, { t: now, day: dayKey(now), groups: ticked }] };
+  const bonus = trainingBonus(s, ticked), entry: Session = { t: now, day: dayKey(now), groups: ticked, target: s.target };
+  if (Object.keys(bonus).length) entry.bonus = bonus;
+  return { ...s, log: [...s.log, entry] };
 }
 
 export function canUndo(s: Save, now: number): boolean {
   const last = s.log.at(-1);
   return !!last && now >= last.t && now - last.t <= UNDO_MS;
 }
-export const undo = (s: Save, now: number): Save => canUndo(s, now) ? { ...s, log: s.log.slice(0, -1) } : s;
+/** Also takes back the session's chest, if it was opened. */
+export function undo(s: Save, now: number): Save {
+  if (!canUndo(s, now)) return s;
+  const log = s.log.slice(0, -1), found = s.found.slice(0, log.length);
+  return { ...s, log, found, equipped: keepOwned(s.equipped, found) };
+}
 
 export const sessionsThisWeek = (s: Save, now: number) => {
   const week = weekKey(dayKey(now));
@@ -101,12 +118,12 @@ export const might = (xp: Totals) => GROUPS.reduce((sum, g) => sum + levelFor(xp
 /** Model size for a level, 0 to 1. Bends upward early so the first weeks are visible. */
 export const sizeFor = (level: number) => ((level - 1) / (MAX_LEVEL - 1)) ** 0.7;
 
-export interface Gain { group: Group; xp: number; from: number; to: number }
+export interface Gain { group: Group; xp: number; /** XP plus any relic bonus. */ materials: number; from: number; to: number }
 export interface Reward { gains: Gain[]; balanced: boolean; targetMet: boolean }
 export function rewardFor(before: Save, after: Save, now: number): Reward {
   const a = xpTotals(before.log), b = xpTotals(after.log);
-  const gains = GROUPS.filter(g => b[g] > a[g]).map(g => ({ group: g, xp: b[g] - a[g], from: levelFor(a[g]), to: levelFor(b[g]) }));
-  const ticked = after.log.at(-1)?.groups ?? [];
+  const last = after.log.at(-1), ticked = last?.groups ?? [];
+  const gains = GROUPS.filter(g => b[g] > a[g]).map(g => ({ group: g, xp: b[g] - a[g], materials: b[g] - a[g] + (last?.bonus?.[MATERIAL_FOR[g]] ?? 0), from: levelFor(a[g]), to: levelFor(b[g]) }));
   return {
     gains,
     balanced: gains.some(g => g.xp > xpPerGroup(ticked.length) || !ticked.includes(g.group)),

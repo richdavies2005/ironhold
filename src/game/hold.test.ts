@@ -73,7 +73,7 @@ describe('production', () => {
     expect(h.total(h.pending(withTiers(fresh(), { forge: 4 }), T0 - DAY))).toBe(0);
   });
   it('gets a boost from walls but stays below regular training', () => {
-    const max = h.perDay({ forge: 4, lumber: 4, quarry: 4, kitchen: 4, hall: 4, walls: 4 });
+    const max = h.perDay(withTiers(fresh(), { forge: 4, lumber: 4, quarry: 4, kitchen: 4, hall: 4, walls: 4 }));
     expect(max.iron).toBeCloseTo(5.6);
     expect(max.iron * 7).toBeLessThan(40);
   });
@@ -105,7 +105,6 @@ describe('pacing', () => {
       s = h.collect(checkIn(s, g, now), now);
       for (const b of h.BUILDINGS) if (h.offer(s, b).kind === 'ready') { s = h.build(s, b, now); first ||= week + 1; }
     });
-    console.log(`first build in week ${first}, finished in week ${week}`);
     expect(first).toBe(1);
     expect(week).toBeGreaterThan(24);
     expect(week).toBeLessThan(54);
@@ -114,8 +113,9 @@ describe('pacing', () => {
 
 describe('saves', () => {
   it('brings version 1 saves forward with materials for past sessions', () => {
-    const { hold: _, ...old } = train(fresh(), 3), s = parseSave(JSON.stringify({ ...old, version: 1 }));
-    expect(s.version).toBe(2);
+    const { hold: _, found: _f, equipped: _e, ...old } = train(fresh(), 3), s = parseSave(JSON.stringify({ ...old, version: 1, log: old.log.map(({ target: _t, ...e }) => e) }));
+    expect(s.version).toBe(3);
+    expect(s.log[0].target).toBe(3);
     expect(s.log).toHaveLength(3);
     expect(h.balance(s).iron).toBeGreaterThan(0);
   });

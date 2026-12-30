@@ -1,5 +1,7 @@
-import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, perDay, total, trophies,
+import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, madeBy, perDay, productionDays, total, trophies,
   type BuildingId, type Material, type Stock } from '../game/hold';
+import { DUPLICATE_VALUE, chestsWaiting, nextChest, owns, relicIds, relics, streak,
+  type ChestKind, type Effect, type Opened, type Rarity, type RelicId } from '../game/relics';
 import { icon } from './icons';
 import { GROUPS, MAX_LEVEL, backupDue, levelFor, levelProgress, sessionsThisWeek, trainedToday, xpTotals,
   type Group, type HeroKind, type Reward, type Save } from '../game/rules';
@@ -23,13 +25,28 @@ export const welcome = (hero: HeroKind, target: number, inSafari: boolean) => `<
   ${act('begin', 'Begin', 'big')}
   ${act('import', 'Restore a backup', 'link')}</section>`;
 
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const CHEST_NAMES: Record<ChestKind, string> = { plain: 'chest', victory: 'victory chest', royal: 'royal chest' };
+const openLabel = (s: Save) => {
+  const n = chestsWaiting(s);
+  return `Open ${CHEST_NAMES[nextChest(s)!]}${n > 1 ? ` (${n})` : ''}`;
+};
+function streakLine(s: Save, now: number) {
+  const k = streak(s, now);
+  if (!k.weeks) return 'Hit your weekly target to start a streak.';
+  if (k.paused) return `Streak paused at ${plural(k.weeks, 'week')}. Hit your target to carry on.`;
+  return `Streak: ${plural(k.weeks, 'week')}. Royal chest in ${k.toRoyal} more.`;
+}
+
 export function home(s: Save, now: number) {
   const n = sessionsThisWeek(s, now), done = trainedToday(s, now);
   const pips = Array.from({ length: Math.max(s.target, n) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
   const line = n >= s.target ? `Target met. ${n} this week.` : `${n} of ${s.target} this week`;
   return `<section>
     <div class="week"><span>${line}</span><span class="pips" aria-hidden="true">${pips}</span></div>
+    <p>${streakLine(s, now)}</p>
     ${done ? '<p class="done">Trained today. Rest up.</p>' : act('train', 'I trained', 'big')}
+    ${chestsWaiting(s) ? act('open', openLabel(s), 'loot') : ''}
     ${canUndoCheckIn(s, now) ? act('undo', 'Undo check-in', 'link') : ''}
     ${backupDue(s, now) ? act('export', 'Time to back up your save', 'link') : ''}</section>`;
 }
@@ -39,12 +56,12 @@ export const checkin = (ticked: ReadonlySet<Group>) => `<section>
   <div class="grid" role="group" aria-label="Muscle groups">${GROUPS.map(g => toggle('group', g, GROUP_NAMES[g], ticked.has(g))).join('')}</div>
   <div class="row split">${act('cancel', 'Cancel')}<button type="button" data-act="claim" class="big" ${ticked.size ? '' : 'disabled'}>Done</button></div></section>`;
 
-export const reward = (r: Reward) => `<section>
+export const reward = (r: Reward, s: Save) => `<section>
   ${r.targetMet ? '<h2 class="gold">Weekly target met</h2>' : ''}
   ${r.balanced ? '<p>You hit every muscle group this week. Bonus for all six.</p>' : ''}
-  <ul class="gains">${r.gains.map(g => `<li><span>${GROUP_NAMES[g.group]}</span><span class="xp">${icon(MATERIAL_FOR[g.group])}+${g.xp}</span>
+  <ul class="gains">${r.gains.map(g => `<li><span>${GROUP_NAMES[g.group]}</span><span class="xp">${icon(MATERIAL_FOR[g.group])}+${g.materials}</span>
     <span class="${g.to > g.from ? 'gold' : ''}">${g.to > g.from ? `${g.from} to ${g.to}` : `Level ${g.to}`}</span></li>`).join('')}</ul>
-  ${act('home', 'Continue', 'big')}</section>`;
+  ${chestsWaiting(s) ? act('open', openLabel(s), 'big') + act('home', 'Later', 'link') : act('home', 'Continue', 'big')}</section>`;
 
 export function stats(s: Save) {
   const xp = xpTotals(s.log);
@@ -65,8 +82,8 @@ export const confirmRestore = (s: Save) => `<section>
   <p>${HERO_NAMES[s.hero]}, ${s.log.length} ${s.log.length === 1 ? 'session' : 'sessions'}${s.log.length ? `, last on ${s.log.at(-1)!.day}` : ''}. It replaces the progress on this device.</p>
   <div class="row split">${act('cancel', 'Cancel')}${act('restore', 'Restore', 'big')}</div></section>`;
 
-export const nav = (current: string) => `<nav>${(['home', 'hold', 'stats', 'settings'] as const).map(t =>
-  toggle('tab', t, { home: 'Hero', hold: 'Hold', stats: 'Stats', settings: 'Settings' }[t], t === current)).join('')}</nav>`;
+export const nav = (current: string) => `<nav>${(['home', 'hold', 'relics', 'stats'] as const).map(t =>
+  toggle('tab', t, { home: 'Hero', hold: 'Hold', relics: 'Relics', stats: 'Stats' }[t], t === current)).join('')}</nav>`;
 
 export const BUILDING_NAMES: Record<BuildingId, string> =
   { forge: 'Forge', lumber: 'Sawmill', quarry: 'Quarry', kitchen: 'Kitchen', hall: 'Trophy hall', walls: 'Walls' };
@@ -75,7 +92,7 @@ const MATERIAL_NAMES: Record<Material, string> =
 const list = (s: Partial<Stock>) => MATERIALS.filter(m => s[m]).map(m => `${s[m]} ${MATERIAL_NAMES[m].toLowerCase()}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 export function hold(s: Save, now: number) {
-  const have = balance(s), ready = total(pending(s, now)), idle = total(perDay(s.hold.tiers)) === 0;
+  const have = balance(s), ready = total(pending(s, now)), idle = total(perDay(s)) === 0;
   return `<section>
     <ul class="stock">${MATERIALS.map(m => `<li>${icon(m)}<span><b>${have[m]}</b><small>${MATERIAL_NAMES[m]}</small></span></li>`).join('')}</ul>
     ${ready ? act('collect', `Collect ${ready}`, 'big') : idle ? '<p>Training earns materials. Tap a plot to build on it.</p>' : ''}
@@ -93,7 +110,7 @@ function effect(s: Save, b: BuildingId): string {
     return `Each tier displays a trophy, for ${list0(TROPHIES)} sessions.${t && shown < t ? ` ${next - s.log.length} more to the next.` : ''}`;
   }
   const makes = { forge: 'iron and ember', lumber: 'timber and rope', quarry: 'stone and crystal', kitchen: 'food' }[b];
-  return `Makes ${makes} while you're away, for up to 3 days.${t ? ` ${Math.round(t * 2 * (1 + s.hold.tiers.walls / 10))} a day now.` : ''}`;
+  return `Makes ${makes} while you're away, for up to ${productionDays(s)} days.${t ? ` ${Math.round(total(madeBy(s, b)))} a day now.` : ''}`;
 }
 const list0 = (n: number[]) => `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
 
@@ -108,4 +125,44 @@ export function building(s: Save, b: BuildingId) {
     short: () => '<p>Not enough materials yet. Your next session will help.</p>',
   }[o.kind]();
   return `<section><h2>${BUILDING_NAMES[b]}${t ? `, tier ${t} of ${MAX_TIER}` : ''}</h2><p>${effect(s, b)}</p>${costs}${next}${act('leave', 'Back to the hold', 'link')}</section>`;
+}
+
+export const RARITY_NAMES: Record<Rarity, string> = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
+const SLOT_NAMES = { head: 'Worn on the head', hand: 'Held', charm: 'Hangs from the belt' };
+
+function effectText(e: Effect): string {
+  if (e.train) {
+    const ms = MATERIALS.filter(m => e.train![m]), pct = Math.round(e.train[ms[0]]! * 100);
+    const what = ms.length === MATERIALS.length ? 'every material' : ms.map(m => MATERIAL_NAMES[m].toLowerCase()).join(' and ');
+    return `${pct}% more ${what} from training.`;
+  }
+  if (e.make) return `Your hold makes ${Math.round(e.make * 100)}% more.`;
+  if (e.days) return `Your hold keeps working ${plural(e.days, 'extra day')} while you're away.`;
+  if (e.luck) return `${e.luck === 1 ? 'Slightly better' : e.luck === 2 ? 'Better' : 'Much better'} finds in ordinary chests.`;
+  return 'Swap 3 spare materials for 2, not 2 for 1.';
+}
+
+/** `veiled` keeps the space but hides the result until the lid is up. */
+export function chest(o: Opened, veiled: boolean) {
+  const r = relics()[o.relic], n = chestsWaiting(o.save), on = o.save.equipped[r.slot] === o.relic;
+  const result = `<h2>${r.name}</h2><p class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}${o.isNew ? ', new' : ''}</p>
+    <p>${o.isNew ? effectText(r.effect) : `You have this one, so it became ${DUPLICATE_VALUE[r.rarity]} ${MATERIAL_NAMES[r.material].toLowerCase()}.`}</p>
+    <div class="row">${o.isNew ? act('wear', on ? 'Equipped' : 'Equip') : ''}${n ? act('open', openLabel(o.save), 'loot') : ''}</div>`;
+  return `<section class="${veiled ? 'veiled' : ''}" aria-live="polite">${veiled ? `<div aria-hidden="true">${result}</div>` : result}
+    ${act('home', 'Done', 'big')}</section>`;
+}
+
+export function relicsPage(s: Save, chosen: RelicId | null, picture: (id: RelicId) => string) {
+  const have = relicIds().filter(id => owns(s, id)).length, r = chosen && relics()[chosen];
+  const detail = !r ? `<h2>${have} of 24 relics</h2><p>${have ? 'Tap one to see what it does. You can equip three.' : 'Every session earns a chest with a relic inside.'}</p>`
+    : owns(s, chosen) ? `<div class="week"><h2>${r.name}</h2><button type="button" data-act="toggle">${s.equipped[r.slot] === chosen ? 'Take off' : 'Equip'}</button></div>
+      <p><span class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}.</span> ${SLOT_NAMES[r.slot]}. ${effectText(r.effect)}</p>`
+    : `<h2>Not found yet</h2><p><span class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}.</span> ${r.rarity === 'common' ? 'Ordinary chests often hold these.' : r.rarity === 'rare' ? 'Look in ordinary and victory chests.' : 'Victory and royal chests are your best chance.'}</p>`;
+  const tiles = relicIds().map(id => {
+    const x = relics()[id], mine = owns(s, id), on = s.equipped[x.slot] === id;
+    return `<button type="button" class="tile ${x.rarity}${on ? ' on' : ''}" data-relic="${id}" aria-pressed="${id === chosen}"
+      aria-label="${mine ? x.name + (on ? ', equipped' : '') : `Undiscovered ${x.rarity} relic`}">${mine ? `<img src="${picture(id)}" alt="">` : '?'}</button>`;
+  }).join('');
+  return `<section><div class="detail">${detail}</div><div class="tiles">${tiles}</div>
+    ${chestsWaiting(s) ? act('open', openLabel(s), 'loot') : ''}</section>`;
 }

@@ -1,17 +1,21 @@
-import '@fontsource/jacquard-12';
-import '@fontsource/pixelify-sans';
+import '@fontsource/grenze/latin-500.css';
+import '@fontsource/grenze/latin-600.css';
+import '@fontsource/new-rocker/latin.css';
 import './style.css';
 import * as h from './game/hold';
+import * as q from './game/relics';
 import * as r from './game/rules';
 import { exportSave, load, parseSave, store } from './save';
 import { buildHero, type Hero, type Physique } from './scene/hero';
 import { clamp, dispose, mix } from './scene/lowpoly';
 import * as THREE from 'three';
+import { ChestScene, RARITY_COLOR, REVEAL_AT } from './scene/chest';
 import { HoldScene } from './scene/holdscene';
+import { relicDisplay } from './scene/relicmodels';
 import { Stage, type Shot } from './scene/stage';
 import * as ui from './ui/screens';
 
-type Screen = 'welcome' | 'home' | 'checkin' | 'reward' | 'stats' | 'settings' | 'confirm' | 'hold' | 'building';
+type Screen = 'welcome' | 'home' | 'checkin' | 'reward' | 'stats' | 'settings' | 'confirm' | 'hold' | 'building' | 'relics' | 'chest';
 
 // ?debug plays a separate save, with a button to skip days.
 const debug = new URLSearchParams(location.search).has('debug');
@@ -40,6 +44,8 @@ let ticked = new Set<r.Group>();
 let lastReward: r.Reward | null = null;
 let incoming: r.Save | null = null;
 let chosen: h.BuildingId | null = null;
+let relic: q.RelicId | null = null;
+let opened: q.Opened | null = null, veiled = false, revealing = 0;
 
 // Hero
 
@@ -49,16 +55,28 @@ const bodyOf = (s: r.Save | null): Physique => {
 };
 let hero: Hero | undefined, shown = '';
 const holdScene = new HoldScene();
-stage.scene.add(holdScene.root);
+const chestScene = new ChestScene();
+stage.scene.add(holdScene.root, chestScene.root);
 const atHold = () => screen === 'hold' || screen === 'building';
+const view = () => (atHold() ? 'hold' : screen === 'chest' ? 'chest' : 'hero');
+
+const pictures = new Map<q.RelicId, string>();
+function picture(id: q.RelicId): string {
+  if (!pictures.has(id)) {
+    const o = relicDisplay(id);
+    pictures.set(id, stage.icon(o, RARITY_COLOR[q.relics()[id].rarity]));
+    dispose(o);
+  }
+  return pictures.get(id)!;
+}
 let turn = 0, flex = 0, flexUntil = 0, punch = 0, growing = 0;
 
 function showHero(kind: r.HeroKind, body: Physique) {
-  const id = kind + JSON.stringify(body);
+  const gear = save?.equipped ?? q.nothingEquipped(), id = kind + JSON.stringify([body, gear]);
   if (id === shown) return;
   shown = id;
   if (hero) dispose(hero.root);
-  hero = buildHero(kind, body);
+  hero = buildHero(kind, body, gear);
   stage.scene.add(hero.root);
 }
 const syncHero = () => { clearInterval(growing); showHero(save?.hero ?? draft.hero, bodyOf(save)); };
@@ -84,14 +102,17 @@ function draw() {
     welcome: () => ui.welcome(draft.hero, draft.target, inSafari),
     home: () => ui.home(save!, t),
     checkin: () => ui.checkin(ticked),
-    reward: () => ui.reward(lastReward!),
+    reward: () => ui.reward(lastReward!, save!),
     stats: () => ui.stats(save!),
     settings: () => ui.settings(save!, message),
     hold: () => ui.hold(save!, t),
     building: () => ui.building(save!, chosen!),
+    relics: () => ui.relicsPage(save!, relic, picture),
+    chest: () => ui.chest({ ...opened!, save: save! }, veiled),
     confirm: () => ui.confirmRestore(incoming!),
   };
-  const tabs = ['home', 'hold', 'stats', 'settings'].includes(screen);
+  const tabs = ['home', 'hold', 'relics', 'stats', 'settings'].includes(screen);
+  $('#cog').hidden = !tabs || screen === 'settings';
   const notice = message && screen !== 'settings' ? `<p class="notice" role="alert">${message}</p>` : '';
   panel.innerHTML = notice + body[screen]() + (tabs ? ui.nav(screen) : '')
     + (debug ? `<p class="debug">${r.dayKey(t)} <button type="button" data-act="skip">Skip a day</button></p>` : '');
@@ -106,8 +127,8 @@ const status = () => save ? `${r.dayKey(now())} ${h.canUndoCheckIn(save, now())}
 let statusSeen = '';
 
 function go(next: Screen) {
-  const was = atHold();
-  screen = next; if (was !== atHold()) turn = 0; message = ''; draw(); }
+  const was = view();
+  screen = next; if (was !== view()) turn = 0; message = ''; draw(); }
 
 function commit(next: r.Save): boolean {
   save = next;
@@ -135,6 +156,21 @@ const actions: Record<string, () => void> = {
     screen = 'reward'; draw();
   },
   home() { go('home'); },
+  open() {
+    opened = q.openChest(save!);
+    if (!opened) return go('home');
+    message = ''; commit(opened.save);
+    chestScene.play(opened.kind, opened.relic, q.relics()[opened.relic].rarity);
+    screen = 'chest'; veiled = true; turn = 0; draw();
+    clearTimeout(revealing);
+    revealing = window.setTimeout(() => { veiled = false; if (screen === 'chest') draw(); }, REVEAL_AT * 1000);
+  },
+  wear() {
+    const id = opened!.relic;
+    if (save!.equipped[q.relics()[id].slot] === id) return;
+    message = ''; commit(q.toggleEquip(save!, id, now())); syncHero(); draw();
+  },
+  toggle() { message = ''; commit(q.toggleEquip(save!, relic!, now())); syncHero(); draw(); },
   collect() { message = ''; commit(h.collect(save!, now())); draw(); },
   build() {
     const before = save!, after = h.build(before, chosen!, now());
@@ -163,9 +199,10 @@ const actions: Record<string, () => void> = {
 panel.addEventListener('click', e => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b) return;
-  const { act, tab, hero: kind, target, group, building } = b.dataset;
+  const { act, tab, hero: kind, target, group, building, relic: tile } = b.dataset;
   if (act) return actions[act]();
   if (tab) return go(tab as Screen);
+  if (tile) { relic = tile as q.RelicId; draw(); return panel.querySelector<HTMLElement>(`[data-relic=${tile}]`)?.focus({ preventScroll: true }); }
   if (building) { chosen = building as h.BuildingId; return go('building'); }
   if (group) {
     // Updated in place so the buttons don't lose focus.
@@ -182,6 +219,7 @@ panel.addEventListener('click', e => {
   panel.querySelector<HTMLElement>(kind ? `[data-hero=${kind}]` : `[data-target="${target}"]`)?.focus();
 });
 
+$('#cog').addEventListener('click', () => go('settings'));
 filePicker.addEventListener('change', async () => {
   const f = filePicker.files?.[0];
   if (!f) return;
@@ -222,7 +260,7 @@ canvas.addEventListener('pointercancel', () => { dragX = null; });
 const fit = () => { stage.resize(); topInset = parseFloat(getComputedStyle($('header')).paddingTop) || 12; };
 new ResizeObserver(fit).observe(canvas);
 
-let last = 0, spin = 0, wasHold = false, topInset = 12;
+let last = 0, spin = 0, lastView = '', topInset = 12;
 const shot: Shot = { x: 0, y: 3.12, z: 0, w: 4.9, h: 6.6, pitch: 0 };
 function frame(ms: number) {
   requestAnimationFrame(frame);
@@ -231,23 +269,31 @@ function frame(ms: number) {
   flex = clamp(flex + (ms < flexUntil ? dt : -dt) * 4);
   punch = Math.max(0, punch - dt * 5);
   hero.animate(ms / 1000, flex * flex * (3 - 2 * flex));
-  const hold = atHold(), k = hold ? .42 : 1;
+  const at = view(), hold = at === 'hold', k = hold ? .42 : 1;
+  hero.root.visible = at !== 'chest';
+  chestScene.root.visible = at === 'chest';
+  if (at === 'chest') chestScene.animate(ms / 1000, dt);
   holdScene.root.visible = hold;
   if (hold) holdScene.animate(ms / 1000, dt);
   hero.root.scale.set(k * (1 + punch * .05), k * (1 + punch * .025), k * (1 + punch * .05));
-  spin = hold === wasHold ? mix(spin, turn, .3) : turn;
+  const same = at === lastView;
+  spin = same ? mix(spin, turn, .3) : turn;
   // In the hold the hero stands by the fire and turns with everything else.
   holdScene.root.rotation.y = spin;
   hero.root.rotation.y = hold ? spin + .35 : spin;
   if (hold) hero.root.position.set(.95, .04, 1).applyAxisAngle(THREE.Object3D.DEFAULT_UP, spin); else hero.root.position.set(0, 0, 0);
 
-  let want: Shot = hold ? holdScene.shot(screen === 'building' ? chosen : null)
-    : { x: 0, y: 3.12, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3, pitch: 0 };
+  chestScene.root.rotation.y = spin;
+
+  // A raised weapon needs headroom.
+  const lift = save?.equipped.hand ? flex * 1.5 : 0;
+  let want: Shot = at === 'chest' ? chestScene.shot : hold ? holdScene.shot(screen === 'building' ? chosen : null)
+    : { x: 0, y: 3.12 + lift / 2, z: 0, w: 4.9 + flex * .9, h: 6.6 + flex * .3 + lift, pitch: 0 };
   if (hold) { const p = new THREE.Vector3(want.x, want.y, want.z).applyAxisAngle(THREE.Object3D.DEFAULT_UP, spin); want = { ...want, x: p.x, z: p.z }; }
-  // Glide between shots, but cut when switching between hero and hold.
-  const pace = hold === wasHold ? .22 : 1;
+  // Glide between shots, but cut when switching scene.
+  const pace = same ? .22 : 1;
   for (const key of Object.keys(shot) as (keyof Shot)[]) shot[key] = mix(shot[key], want[key], pace);
-  wasHold = hold;
+  lastView = at;
   stage.frame(shot, topInset + (hold ? 34 : 6), 10);
   stage.render(ms / 1000);
 }

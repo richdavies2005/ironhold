@@ -13,8 +13,8 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "@fontsource/jacquard-12": "^6.0.0",
-    "@fontsource/pixelify-sans": "^6.0.0",
+    "@fontsource/grenze": "^6.0.1",
+    "@fontsource/new-rocker": "^6.0.0",
     "three": "^0.188.0"
   },
   "devDependencies": {

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { box, clamp, flat, loft, mesh, mix, painted } from './lowpoly';
 
+import type { Equipped } from '../game/relics';
 import type { Group, HeroKind } from '../game/rules';
+import { COVERS_HAIR, relicModel } from './relicmodels';
 
 /** 0 is untrained, 1 is the biggest the model goes. Cardio earns trail gear instead of size. */
 export type Physique = Record<Group, number>;
@@ -53,7 +55,7 @@ const limbPaint = (level: number, peak: number) => (x: number, y: number, front:
   return s;
 };
 
-function bramHead(skin: Skin) {
+function bramHead(skin: Skin, topknot: boolean) {
   const g = new THREE.Group(), hair = flat(skin.hair), dark = flat('#7d2a14');
   const face = painted(skin.ramp, (x, y, front) => {
     const ax = Math.abs(x);
@@ -79,6 +81,7 @@ function bramHead(skin: Skin) {
   g.add(mesh(new THREE.IcosahedronGeometry(.085, 0), flat('#d9a441'), 0, -.32, .24));
   g.add(mesh(new THREE.IcosahedronGeometry(.08, 0), hair, 0, -.43, .25));
   // Swept-back crest and topknot.
+  if (!topknot) return g;
   g.add(mesh(loft([{ y: .74, w: .3, d: .36, z: -.05 }, { y: .95, w: .26, d: .32, z: -.05 }, { y: 1.06, w: .13, d: .2, z: -.1 }], 8), hair));
   g.add(mesh(new THREE.IcosahedronGeometry(.16, 0), hair, 0, 1.12, -.2));
   return g;
@@ -108,7 +111,7 @@ function tuckHead() {
 
 export interface Hero { root: THREE.Group; animate(time: number, flex: number): void }
 
-export function buildHero(kind: HeroKind, p: Physique): Hero {
+export function buildHero(kind: HeroKind, p: Physique, gear: Equipped): Hero {
   const skin = SKINS[kind], root = new THREE.Group(), upper = new THREE.Group();
   root.add(upper);
   const { chest, back, shoulders, arms, legs, core, cardio } = p;
@@ -125,11 +128,13 @@ export function buildHero(kind: HeroKind, p: Physique): Hero {
     { y: 4.9, w: mix(.15, .27, back), d: mix(.15, .25, back) },
   ], 14), painted(skin.ramp, torsoPaint(p), 128, 80)));
 
-  const head = kind === 'bram' ? bramHead(skin) : tuckHead();
+  const head = kind === 'bram' ? bramHead(skin, !gear.head || !COVERS_HAIR.has(gear.head)) : tuckHead();
+  if (gear.head) head.add(relicModel(gear.head));
   head.position.set(0, 4.76, .05);
   head.scale.setScalar(1.16);
   upper.add(head);
 
+  let held: THREE.Group | undefined;
   const joints: { s: number; shoulder: THREE.Group; elbow: THREE.Group }[] = [];
   for (const s of [-1, 1]) {
     const shoulder = new THREE.Group(), elbow = new THREE.Group();
@@ -149,6 +154,10 @@ export function buildHero(kind: HeroKind, p: Physique): Hero {
     elbow.add(mesh(loft([{ y: -.93, w: fr * .72, d: fr * .72 }, { y: -.62, w: fr * .95, d: fr * .95 }], 8), flat(skin.belt)));
     const h = mix(.13, .2, arms);
     elbow.add(box(h * 1.3, h * 1.7, h * 1.5, flat(skin.ramp[kind === 'tuck' ? 1 : 3]), 0, -.92 - h * .75, 0));
+    if (gear.hand && s === 1) {
+      held = relicModel(gear.hand);
+      held.position.set(0, -.92 - h * .75, h * 1.1); elbow.add(held);
+    }
     shoulder.add(elbow); upper.add(shoulder);
     joints.push({ s, shoulder, elbow });
 
@@ -171,6 +180,11 @@ export function buildHero(kind: HeroKind, p: Physique): Hero {
     }, 128, 48)));
   root.add(mesh(loft([{ y: 2.58, w: waist + .04, d: waist * .72 + .05 }, { y: 2.8, w: waist + .04, d: waist * .72 + .05 }], 14), flat(skin.belt)));
   root.add(box(.26, .26, .1, flat('#d9a441'), 0, 2.69, waist * .72 + .06));
+
+  if (gear.charm) {
+    const charm = relicModel(gear.charm);
+    charm.position.set(-.27, 2.3, hem * .74 + .06); charm.rotation.x = -.08; charm.scale.setScalar(.8); root.add(charm);
+  }
 
   if (kind === 'tuck') {
     const tail = mesh(loft([{ y: -.8, w: .06, d: .06 }, { y: -.4, w: .2, d: .16 }, { y: 0, w: .13, d: .12 }], 7), flat(skin.ramp[3]), 0, 2.3, -.45);
@@ -203,6 +217,8 @@ export function buildHero(kind: HeroKind, p: Physique): Hero {
         shoulder.rotation.x = Math.sin(time * .9 + s) * .03 * (1 - f);
         elbow.rotation.z = s * mix(-.12, 1.95, f);
         elbow.rotation.x = mix(-.18, 0, f);
+        // Whatever is held stays upright however the arm moves.
+        if (held && s === 1) held.rotation.z = -shoulder.rotation.z - elbow.rotation.z;
       }
     },
   };

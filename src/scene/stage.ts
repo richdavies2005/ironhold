@@ -8,7 +8,7 @@ export interface Shot { x: number; y: number; z: number; w: number; h: number; p
 const PIXEL = 2.5;
 
 const POST = /* glsl */`
-uniform sampler2D tColor, tDepth; uniform vec2 res; uniform float near, far, time, aspectShift, inkFar, hazeFrom;
+uniform sampler2D tColor, tDepth; uniform vec2 res; uniform float near, far, time, aspectShift, inkFar, hazeFrom, plain; uniform vec3 bg;
 uniform vec3 s0, s1, s2, s3, s4, ink; varying vec2 vUv;
 float lin(vec2 uv){ float z = texture2D(tDepth, uv).x * 2. - 1.; return 2.*near*far/(far+near-z*(far-near)); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
@@ -29,7 +29,7 @@ void main(){
   float n = min(min(r,l),min(t,b));
   // 1/depth is straight across any flat surface, however steeply it recedes, so only real edges bend it.
   float bend = max(1./r + 1./l, 1./t + 1./b) - 2./d;
-  vec3 c = d > far*.98 ? sky(px) : texture2D(tColor, uv).rgb;
+  vec3 c = d > far*.98 ? (plain > .5 ? bg : sky(px)) : texture2D(tColor, uv).rgb;
   if (d <= far*.98) c = mix(c, s1, smoothstep(hazeFrom, hazeFrom + 30., d)*.8);
   if (n < inkFar && bend*d*n > .16 + n*.012) c = ink;
   gl_FragColor = vec4(c, 1.);
@@ -55,7 +55,7 @@ export class Stage {
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
       fragmentShader: POST, depthTest: false, depthWrite: false,
       uniforms: { tColor: { value: this.target.texture }, tDepth: { value: this.target.depthTexture }, res: { value: new THREE.Vector2() },
-        near: { value: 1 }, far: { value: 80 }, time: { value: 0 }, inkFar: { value: 20 }, hazeFrom: { value: 16 }, aspectShift: { value: 4.2 },
+        near: { value: 1 }, far: { value: 80 }, time: { value: 0 }, inkFar: { value: 20 }, hazeFrom: { value: 16 }, plain: { value: 0 }, bg: { value: new THREE.Color() }, aspectShift: { value: 4.2 },
         s0: col('#1d5a72'), s1: col('#2f8294'), s2: col('#62abab'), s3: col('#f0b98a'), s4: col('#ffe6bd'), ink: col('#120d14') },
     });
     this.quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.post));
@@ -124,10 +124,30 @@ export class Stage {
     this.post.uniforms.hazeFrom.value = dist + 3;
   }
 
+  /** Draws an object about 1 unit in radius as a small square icon, using the same pixels and ink as the game. */
+  icon(o: THREE.Object3D, background: string, size = 32): string {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(28, 1, 1, 80), u = this.post.uniforms;
+    const key = new THREE.DirectionalLight('#fff0d2', 3); key.position.set(3, 5, 6);
+    scene.add(o, key, new THREE.HemisphereLight('#dfeef2', '#6a5648', 1.7));
+    camera.position.set(1.1, .8, 4.1); camera.lookAt(0, 0, 0);
+    this.renderer.setSize(size, size, false); this.target.setSize(size, size); u.res.value.set(size, size);
+    Object.assign(u.inkFar, { value: 60 }); Object.assign(u.hazeFrom, { value: 60 });
+    u.plain.value = 1; u.bg.value.set(background);
+    this.draw(scene, camera);
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    c.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    u.plain.value = 0;
+    this.resize();
+    return c.toDataURL();
+  }
+
   render(time: number) {
     this.post.uniforms.time.value = time;
+    this.draw(this.scene, this.camera);
+  }
+  private draw(scene: THREE.Scene, camera: THREE.Camera) {
     this.renderer.setRenderTarget(this.target);
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(scene, camera);
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.quad, this.quadCam);
   }

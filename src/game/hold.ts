@@ -1,3 +1,4 @@
+import { duplicateMaterials, extraDays, makeBonus, swapRate } from './relics';
 import { GROUPS, canUndo, undo, xpTotals, type Group, type Save } from './rules';
 
 /** Each muscle group earns one material, in the same amount as its XP. */
@@ -22,7 +23,6 @@ export interface Hold {
 export const MAX_TIER = 4;
 /** Production waits this long for you, then pauses. */
 export const PRODUCTION_DAYS = 3;
-export const SWAP_RATE = 2;
 /** Sessions needed for each trophy. The hall shows one per tier. */
 export const TROPHIES = [10, 25, 50, 100];
 const DAY = 86_400_000;
@@ -57,17 +57,22 @@ export const costOf = (b: BuildingId, tier: number): Partial<Stock> =>
 function exact(s: Save): Stock {
   const xp = xpTotals(s.log), have = { ...s.hold.extra };
   for (const g of GROUPS) have[MATERIAL_FOR[g]] += xp[g];
+  const more = [duplicateMaterials(s.found), ...s.log.map(e => e.bonus ?? {})];
+  for (const add of more) for (const m of MATERIALS) have[m] += add[m] ?? 0;
   for (const b of BUILDINGS) for (let t = 1; t <= s.hold.tiers[b]; t++) for (const m of NEEDS[b]) have[m] -= TIER_COST[t - 1];
   return have;
 }
 export function balance(s: Save): Stock { const e = exact(s); return stock(m => Math.max(0, whole(e[m]))); }
 
-export function perDay(tiers: Hold['tiers']): Stock {
-  const boost = 1 + WALL_BONUS * tiers.walls;
-  return stock(m => boost * BUILDINGS.reduce((sum, b) => sum + (MAKES[b]?.[m] ?? 0) * tiers[b], 0));
+const boost = (s: Save) => 1 + WALL_BONUS * s.hold.tiers.walls + makeBonus(s);
+export const madeBy = (s: Save, b: BuildingId) => stock(m => boost(s) * (MAKES[b]?.[m] ?? 0) * s.hold.tiers[b]);
+export function perDay(s: Save): Stock {
+  const each = BUILDINGS.map(b => madeBy(s, b));
+  return stock(m => each.reduce((sum, e) => sum + e[m], 0));
 }
+export const productionDays = (s: Save) => PRODUCTION_DAYS + extraDays(s);
 function waiting(s: Save, now: number): Stock {
-  const days = Math.min(PRODUCTION_DAYS, Math.max(0, now - s.hold.collectedAt) / DAY), rate = perDay(s.hold.tiers);
+  const days = Math.min(productionDays(s), Math.max(0, now - s.hold.collectedAt) / DAY), rate = perDay(s);
   return stock(m => rate[m] * days);
 }
 /** Whole units ready to pick up. */
@@ -82,10 +87,11 @@ export function collect(s: Save, now: number): Save {
 
 export interface Swap { give: Partial<Stock>; get: Partial<Stock> }
 /** Covers a shortfall from whatever is most plentiful, or null if there isn't enough spare. */
-export function swapFor(have: Stock, cost: Partial<Stock>): Swap | null {
+export function swapFor(have: Stock, cost: Partial<Stock>, rate = 2): Swap | null {
   const get: Partial<Stock> = {}, give: Partial<Stock> = {}, spare = stock(m => Math.max(0, have[m] - (cost[m] ?? 0)));
   let owed = 0;
-  for (const m of MATERIALS) { const short = (cost[m] ?? 0) - have[m]; if (short > 0) { get[m] = short; owed += short * SWAP_RATE; } }
+  for (const m of MATERIALS) { const short = (cost[m] ?? 0) - have[m]; if (short > 0) { get[m] = short; owed += short; } }
+  owed = Math.ceil(owed * rate);
   while (owed > 0) {
     const m = MATERIALS.reduce((a, b) => (spare[b] > spare[a] ? b : a)), n = Math.min(owed, spare[m]);
     if (!n) return null;
@@ -99,7 +105,7 @@ export function offer(s: Save, b: BuildingId): Offer {
   if (s.hold.tiers[b] >= MAX_TIER) return { kind: 'done' };
   const have = balance(s), cost = costOf(b, s.hold.tiers[b] + 1);
   if (MATERIALS.every(m => have[m] >= (cost[m] ?? 0))) return { kind: 'ready', cost };
-  const swap = swapFor(have, cost);
+  const swap = swapFor(have, cost, swapRate(s));
   return swap ? { kind: 'swap', cost, swap } : { kind: 'short', cost };
 }
 
