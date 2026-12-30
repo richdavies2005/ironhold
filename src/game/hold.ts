@@ -1,3 +1,4 @@
+import { isOpen, spoils } from './bosses';
 import { duplicateMaterials, extraDays, makeBonus, swapRate } from './relics';
 import { GROUPS, canUndo, undo, xpTotals, type Group, type Save } from './rules';
 
@@ -7,7 +8,7 @@ export type Material = (typeof MATERIALS)[number];
 export const MATERIAL_FOR: Record<Group, Material> =
   { chest: 'iron', back: 'timber', shoulders: 'crystal', arms: 'ember', legs: 'stone', core: 'rope', cardio: 'food' };
 
-export const BUILDINGS = ['forge', 'lumber', 'quarry', 'kitchen', 'hall', 'walls'] as const;
+export const BUILDINGS = ['forge', 'lumber', 'quarry', 'kitchen', 'hall', 'walls', 'tower', 'shrine'] as const;
 export type BuildingId = (typeof BUILDINGS)[number];
 export type Stock = Record<Material, number>;
 
@@ -34,6 +35,8 @@ const NEEDS: Record<BuildingId, Material[]> = {
   kitchen: ['food', 'ember', 'rope'],
   hall: ['crystal', 'iron', 'timber'],
   walls: ['stone', 'crystal', 'rope'],
+  tower: ['timber', 'rope', 'stone'],
+  shrine: ['crystal', 'food', 'ember'],
 };
 /** Made per day, per tier. */
 const MAKES: Partial<Record<BuildingId, Partial<Stock>>> = {
@@ -49,7 +52,7 @@ const stock = (f: (m: Material) => number) => Object.fromEntries(MATERIALS.map(m
 const whole = (n: number) => Math.floor(n + 1e-6);
 
 export const emptyHold = (): Hold =>
-  ({ tiers: { forge: 0, lumber: 0, quarry: 0, kitchen: 0, hall: 0, walls: 0 }, extra: stock(() => 0), collectedAt: 0 });
+  ({ tiers: { forge: 0, lumber: 0, quarry: 0, kitchen: 0, hall: 0, walls: 0, tower: 0, shrine: 0 }, extra: stock(() => 0), collectedAt: 0 });
 
 export const costOf = (b: BuildingId, tier: number): Partial<Stock> =>
   Object.fromEntries(NEEDS[b].map(m => [m, TIER_COST[tier - 1]]));
@@ -57,7 +60,7 @@ export const costOf = (b: BuildingId, tier: number): Partial<Stock> =>
 function exact(s: Save): Stock {
   const xp = xpTotals(s.log), have = { ...s.hold.extra };
   for (const g of GROUPS) have[MATERIAL_FOR[g]] += xp[g];
-  const more = [duplicateMaterials(s.found, s.traded.map(t => t.id)), ...s.log.map(e => e.bonus ?? {})];
+  const more = [spoils(s.log), duplicateMaterials(s.found, s.traded.map(t => t.id)), ...s.log.map(e => e.bonus ?? {})];
   for (const add of more) for (const m of MATERIALS) have[m] += add[m] ?? 0;
   for (const { paid } of [...s.bought, ...s.traded, ...s.decor]) for (const m of MATERIALS) have[m] -= paid[m] ?? 0;
   for (const b of BUILDINGS) for (let t = 1; t <= s.hold.tiers[b]; t++) for (const m of NEEDS[b]) have[m] -= TIER_COST[t - 1];
@@ -113,6 +116,7 @@ export function offer(s: Save, b: BuildingId): Offer {
 /** Raises a building one tier, swapping if needed. Returns the same save if you can't afford it. */
 export function build(s: Save, b: BuildingId, now: number): Save {
   const o = offer(s, b);
+  if (!isOpen(s, b)) return s;
   if (o.kind === 'done' || o.kind === 'short') return s;
   // Count production at the old rate before the rate changes.
   const c = collect(s, now), extra = { ...c.hold.extra };
@@ -120,7 +124,11 @@ export function build(s: Save, b: BuildingId, now: number): Save {
   return { ...c, hold: { ...c.hold, extra, tiers: { ...c.hold.tiers, [b]: c.hold.tiers[b] + 1 } } };
 }
 
-/** A check-in can't be undone once its materials are spent. */
-export const canUndoCheckIn = (s: Save, now: number) => canUndo(s, now) && Object.values(exact(undo(s, now))).every(n => n > -1e-6);
+/** A check-in can't be undone once its materials are spent, or once you've built what its boss was guarding. */
+export function canUndoCheckIn(s: Save, now: number): boolean {
+  if (!canUndo(s, now)) return false;
+  const back = undo(s, now);
+  return Object.values(exact(back)).every(n => n > -1e-6) && BUILDINGS.every(b => !s.hold.tiers[b] || isOpen(back, b));
+}
 
 export const trophies = (s: Save) => TROPHIES.filter((n, i) => i < s.hold.tiers.hall && s.log.length >= n).length;

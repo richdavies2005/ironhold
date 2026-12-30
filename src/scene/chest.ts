@@ -4,7 +4,7 @@ import { box, dispose, flat, mesh, painted } from './lowpoly';
 import { relicDisplay } from './relicmodels';
 import type { Shot } from './stage';
 
-export const RARITY_COLOR: Record<Rarity, string> = { common: '#3f8a5f', rare: '#2f74a8', epic: '#8a3f9e', legendary: '#b88a22' };
+export const RARITY_COLOR: Record<Rarity, string> = { common: '#3f8a5f', rare: '#2f74a8', epic: '#8a3f9e', legendary: '#b88a22', boss: '#9c3328' };
 const LOOK: Record<ChestKind, { wood: string[]; trim: string }> = {
   plain: { wood: ['#2c1a14', '#573420', '#7b4c2b', '#9d683b'], trim: '#5d6675' },
   victory: { wood: ['#3a1218', '#6b1f2a', '#8f2f38', '#b34a48'], trim: '#e0a93e' },

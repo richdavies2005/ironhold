@@ -1,6 +1,7 @@
 import { MATERIAL_FOR, emptyHold, type Hold, type Stock } from './hold';
 import { plainLooks, type Looks, type Purchase } from './looks';
 import type { DecorId, DecorPurchase, Trade } from './trade';
+import { hitFor } from './bosses';
 import { keepOwned, nothingEquipped, trainingBonus, type Equipped, type RelicId, type Slot } from './relics';
 
 /** The rules of Ironhold. Pure functions: every screen is worked out from the save and the current time. */
@@ -18,9 +19,11 @@ export interface Session {
   target: number;
   /** Extra materials from relics worn at the time. */
   bonus?: Partial<Stock>;
+  /** Damage to the boss at the gate. */
+  hit?: number;
 }
 export interface Save {
-  version: 5;
+  version: 6;
   hero: HeroKind;
   /** Sessions a week you're aiming for. */
   target: number;
@@ -66,7 +69,7 @@ export function weekKey(day: string): string {
 }
 
 export const newSave = (hero: HeroKind, target: number, now: number): Save =>
-  ({ version: 5, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
+  ({ version: 6, hero, target, createdAt: now, backedUpAt: null, log: [], hold: emptyHold(), found: [], equipped: nothingEquipped(),
     bought: [], looks: plainLooks(), hidden: [], traded: [], decor: [], packed: [] });
 
 export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === dayKey(now));
@@ -75,7 +78,7 @@ export const trainedToday = (s: Save, now: number) => s.log.some(e => e.day === 
 export function checkIn(s: Save, groups: readonly Group[], now: number): Save {
   const ticked = GROUPS.filter(g => groups.includes(g));
   if (!ticked.length || trainedToday(s, now)) return s;
-  const bonus = trainingBonus(s, ticked), entry: Session = { t: now, day: dayKey(now), groups: ticked, target: s.target };
+  const bonus = trainingBonus(s, ticked), entry: Session = { t: now, day: dayKey(now), groups: ticked, target: s.target, hit: hitFor(s, ticked.length) };
   if (Object.keys(bonus).length) entry.bonus = bonus;
   return { ...s, log: [...s.log, entry] };
 }

@@ -111,7 +111,7 @@ function tuckHead(skin: Skin) {
   return g;
 }
 
-export interface Hero { root: THREE.Group; animate(time: number, flex: number): void }
+export interface Hero { root: THREE.Group; /** `swing` is 1 with the right arm raised to strike, and -1 at the end of the blow. */ animate(time: number, flex: number, swing?: number): void }
 
 export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Looks = plainLooks()): Hero {
   const skin = { ...SKINS[kind], ...(looks.beard && BEARDS[looks.beard]) }, fur = looks.fur && FURS[looks.fur];
@@ -228,7 +228,7 @@ export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Lo
   const spread = .1 + .2 * back + .06 * arms;
   return {
     root,
-    animate(time, flex) {
+    animate(time, flex, swing = 0) {
       pet?.animate(time);
       const f = clamp(flex), breath = Math.sin(time * 1.8);
       upper.position.y = breath * .018;
@@ -239,8 +239,16 @@ export function buildHero(kind: HeroKind, p: Physique, gear: Equipped, looks: Lo
         shoulder.rotation.x = Math.sin(time * .9 + s) * .03 * (1 - f);
         elbow.rotation.z = s * mix(-.12, 1.95, f);
         elbow.rotation.x = mix(-.18, 0, f);
+        if (swing && s === 1) {
+          const reach = -1.3 - swing * 1.5, on = Math.min(1, Math.abs(swing) * 2.5);
+          shoulder.rotation.x = mix(shoulder.rotation.x, reach, on);
+          elbow.rotation.x = mix(elbow.rotation.x, -.15 - Math.max(0, swing) * .9, on);
+        }
         // Whatever is held stays upright however the arm moves.
-        if (held && s === 1) held.rotation.z = -shoulder.rotation.z - elbow.rotation.z;
+        if (held && s === 1) {
+          held.rotation.z = (-shoulder.rotation.z - elbow.rotation.z) * (swing ? 0 : 1);
+          held.rotation.x = swing ? Math.PI * .62 * Math.min(1, Math.abs(swing) * 2.5) : 0;
+        }
       }
     },
   };

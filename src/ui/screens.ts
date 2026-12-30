@@ -1,5 +1,6 @@
 import { BUILDINGS, MATERIALS, MATERIAL_FOR, MAX_TIER, TROPHIES, balance, canUndoCheckIn, offer, pending, madeBy, perDay, productionDays, total, trophies,
   type BuildingId, type Material, type Stock } from '../game/hold';
+import { BOSSES, SPOILS, hitFor, isOpen, siege, type Fight, type Siege } from '../game/bosses';
 import { DECOR, decorIds, hasDecor, stall, type DecorId } from '../game/trade';
 import { LOOKS, fits, hasLook, lookIds, payment, wornLooks, type LookId, type LookSlot } from '../game/looks';
 import { DUPLICATE_VALUE, SLOTS, chestsWaiting, nextChest, owns, relicIds, relics, streak,
@@ -27,7 +28,7 @@ export const welcome = (hero: HeroKind, target: number, inSafari: boolean) => `<
   ${act('begin', 'Begin', 'big')}
   ${act('import', 'Restore a backup', 'link')}</section>`;
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : one.endsWith('s') ? 'es' : 's'}`;
 const CHEST_NAMES: Record<ChestKind, string> = { plain: 'chest', victory: 'victory chest', royal: 'royal chest' };
 const openLabel = (s: Save) => {
   const n = chestsWaiting(s);
@@ -40,6 +41,32 @@ function streakLine(s: Save, now: number) {
   return `Streak: ${plural(k.weeks, 'week')}. Royal chest in ${k.toRoyal} more.`;
 }
 
+const health = (left: number, max: number, from = left) =>
+  `<span class="bar health" role="img" aria-label="${left} of ${max} health left"><b style="--from:${from / max * 100}%;--to:${left / max * 100}%"></b></span>`;
+/** The boss at the gate, on the home screen. */
+const foe = (g: Siege) => `<button type="button" class="foe" data-act="gate"><span>${g.boss.name}</span>${health(g.left, g.max)}<small>${g.left} left</small></button>`;
+
+/** What beating a boss for the first time brings. */
+const prize = (g: Siege) => g.beaten < BOSSES.length ? `${relics()[g.boss.relic].name}${g.boss.opens ? ',' : ' and'} ${SPOILS} of every material${g.boss.opens ? ' and a new building' : ''}` : `${SPOILS} of every material`;
+export function gate(s: Save) {
+  const g = siege(s.log);
+  return `<section><div class="week"><h2>${g.boss.name}</h2><span class="price">${g.left} of ${g.max}</span></div>${health(g.left, g.max)}
+    <p>${g.beaten < BOSSES.length ? g.boss.about : 'Back for another go.'}</p>
+    <p>Every session lands a blow: ${hitFor(s, 1)} for one muscle group, up to ${hitFor(s, GROUPS.length)} for all seven. Bosses never hit back, and this one will wait.</p>
+    <p class="gold">Beat it for ${prize(g)}.</p>${act('back', 'Back', 'big')}</section>`;
+}
+/** `settled` is false until the blow has played out. */
+export function fight(s: Save, f: Fight, settled: boolean) {
+  const { boss, max, left } = f.before, now = Math.max(0, left - f.hit), r = f.relic && relics()[f.relic];
+  const worn = r && s.equipped[r.slot] === f.relic;
+  const story = !f.won ? `<p>${now} health left. It will still be there next time.</p>`
+    : `<p>${r ? `It dropped <span class="rarity boss">${r.name}</span>: ${lower(effectText(r.effect))}` : 'It stomps off, for now.'} You also get ${SPOILS} of every material.${f.before.beaten < BOSSES.length && boss.opens ? ` <span class="gold">You can now build a ${BUILDING_NAMES[boss.opens].toLowerCase()}.</span>` : ''}</p>`;
+  const buttons = `${r ? act('spoil', worn ? 'Equipped' : 'Equip') : ''}${chestsWaiting(s) ? act('open', openLabel(s), 'loot') : ''}`;
+  return `<section class="fight ${settled ? '' : 'veiled'}" aria-live="polite"><div class="week"><h2>${settled && f.won ? `${boss.name} is beaten` : boss.name}</h2><span class="gold">${settled ? `${f.hit} damage` : ''}</span></div>
+    ${health(now, max, left)}<div ${settled ? '' : 'aria-hidden="true"'}>${story}${buttons ? `<div class="row">${buttons}</div>` : ''}</div>${act('home', 'Done', 'big')}</section>`;
+}
+const lower = (t: string) => t[0].toLowerCase() + t.slice(1);
+
 export function home(s: Save, now: number) {
   const n = sessionsThisWeek(s, now), done = trainedToday(s, now);
   const pips = Array.from({ length: Math.max(s.target, n) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
@@ -47,6 +74,7 @@ export function home(s: Save, now: number) {
   return `<section>
     <div class="week"><span>${line}</span><span class="pips" aria-hidden="true">${pips}</span></div>
     <p>${streakLine(s, now)}</p>
+    ${foe(siege(s.log))}
     ${done ? '<p class="done">Trained today. Rest up.</p>' : act('train', 'I trained', 'big')}
     ${chestsWaiting(s) ? act('open', openLabel(s), 'loot') : ''}
     ${canUndoCheckIn(s, now) ? act('undo', 'Undo check-in', 'link') : ''}
@@ -58,25 +86,26 @@ export const checkin = (ticked: ReadonlySet<Group>) => `<section>
   <div class="grid" role="group" aria-label="Muscle groups">${GROUPS.map(g => toggle('group', g, GROUP_NAMES[g], ticked.has(g))).join('')}</div>
   <div class="row split">${act('cancel', 'Cancel')}<button type="button" data-act="claim" class="big" ${ticked.size ? '' : 'disabled'}>Done</button></div></section>`;
 
-export const reward = (r: Reward, s: Save, earned: LookId[]) => `<section>
+export const reward = (r: Reward, s: Save, earned: LookId[], f: Fight | null) => `<section class="${r.targetMet ? 'party' : ''}">
   ${r.targetMet ? '<h2 class="gold">Weekly target met</h2>' : ''}
   ${r.balanced ? '<p>You hit every muscle group this week. Bonus for all six.</p>' : ''}
-  <ul class="gains">${r.gains.map(g => `<li><span>${GROUP_NAMES[g.group]}</span><span class="xp">${icon(MATERIAL_FOR[g.group])}+${g.materials}</span>
-    <span class="${g.to > g.from ? 'gold' : ''}">${g.to > g.from ? `${g.from} to ${g.to}` : `Level ${g.to}`}</span></li>`).join('')}</ul>
+  <ul class="gains">${r.gains.map((g, i) => `<li style="--i:${i}"><span>${GROUP_NAMES[g.group]}</span><span class="xp">${icon(MATERIAL_FOR[g.group])}+${g.materials}</span>
+    <span class="${g.to > g.from ? 'gold up' : ''}">${g.to > g.from ? `${g.from} to ${g.to}` : `Level ${g.to}`}</span></li>`).join('')}</ul>
   ${earned.map(id => `<p class="gold">New look earned: ${LOOKS[id].name}. It's in your wardrobe.</p>`).join('')}
-  ${chestsWaiting(s) ? act('open', openLabel(s), 'big') + act('home', 'Later', 'link') : act('home', 'Continue', 'big')}</section>`;
+  ${f ? act('strike', `Strike ${f.before.boss.name}`, 'big') + act('home', 'Skip', 'link') : act('home', 'Continue', 'big')}</section>`;
 
 export function stats(s: Save) {
   const xp = xpTotals(s.log);
   return `<section><ul class="stats">${GROUPS.map(g => {
     const l = levelFor(xp[g]), p = Math.round(levelProgress(xp[g]) * 100);
     return `<li><span>${GROUP_NAMES[g]}</span><span class="bar" role="img" aria-label="${l === MAX_LEVEL ? 'Highest level' : `${p}% to next level`}"><b style="width:${p}%"></b></span><span>${l}</span></li>`;
-  }).join('')}</ul><p>${s.log.length} ${s.log.length === 1 ? 'session' : 'sessions'} logged</p></section>`;
+  }).join('')}</ul><p>${s.log.length} ${s.log.length === 1 ? 'session' : 'sessions'} logged${siege(s.log).beaten ? `, ${plural(siege(s.log).beaten, 'boss')} beaten` : ''}</p></section>`;
 }
 
-export const settings = (s: Save, message: string) => `<section>
+export const settings = (s: Save, message: string, sound: boolean) => `<section>
   <h2>Hero</h2>${heroPicker(s.hero)}
   <h2>Sessions a week</h2>${targetPicker(s.target)}
+  <div class="row side"><h2>Sound</h2>${toggle('sound', 'on', 'On', sound)}${toggle('sound', 'off', 'Off', !sound)}</div>
   <h2>Save</h2><div class="row">${act('export', 'Back up')}${act('import', 'Restore')}</div>
   <p role="status">${message || (s.backedUpAt ? `Last backed up ${new Date(s.backedUpAt).toLocaleDateString()}.` : 'Your progress lives on this device. Deleting the app can erase it, so keep a backup.')}</p></section>`;
 
@@ -89,7 +118,7 @@ export const nav = (current: string) => `<nav>${(['home', 'hold', 'relics', 'sta
   toggle('tab', t, { home: 'Hero', hold: 'Hold', relics: 'Relics', stats: 'Stats' }[t], t === current)).join('')}</nav>`;
 
 export const BUILDING_NAMES: Record<BuildingId, string> =
-  { forge: 'Forge', lumber: 'Sawmill', quarry: 'Quarry', kitchen: 'Kitchen', hall: 'Trophy hall', walls: 'Walls' };
+  { forge: 'Forge', lumber: 'Sawmill', quarry: 'Quarry', kitchen: 'Kitchen', hall: 'Trophy hall', walls: 'Walls', tower: 'Watchtower', shrine: 'Shrine' };
 const MATERIAL_NAMES: Record<Material, string> =
   { iron: 'Iron', timber: 'Timber', crystal: 'Crystal', ember: 'Ember', stone: 'Stone', rope: 'Rope', food: 'Food' };
 const list = (s: Partial<Stock>) => MATERIALS.filter(m => s[m]).map(m => `${s[m]} ${MATERIAL_NAMES[m].toLowerCase()}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -99,7 +128,7 @@ export function hold(s: Save, now: number) {
   return `<section>
     <ul class="stock">${MATERIALS.map(m => `<li>${icon(m)}<span><b>${have[m]}</b><small>${MATERIAL_NAMES[m]}</small></span></li>`).join('')}</ul>
     ${ready ? act('collect', `Collect ${ready}`, 'big') : idle ? '<p>Training earns materials. Tap a plot to build on it.</p>' : ''}
-    <div class="plots">${BUILDINGS.map(b => {
+    <div class="plots">${BUILDINGS.filter(b => isOpen(s, b)).map(b => {
       const t = s.hold.tiers[b], can = offer(s, b).kind === 'ready';
       return `<button type="button" data-building="${b}" class="${can ? 'can' : ''}">${BUILDING_NAMES[b]}<small>${can ? (t ? 'Upgrade' : 'Build') : t ? `Tier ${t}` : 'Empty'}</small></button>`;
     }).join('')}</div>${act('shop', 'Shop', 'loot')}</section>`;
@@ -108,6 +137,8 @@ export function hold(s: Save, now: number) {
 function effect(s: Save, b: BuildingId): string {
   const t = s.hold.tiers[b];
   if (b === 'walls') return `Each tier makes every building 10% more productive.${t ? ` Now ${t * 10}%.` : ''}`;
+  if (b === 'tower') return `Each tier makes you hit bosses 10% harder.${t ? ` Now ${t * 10}%.` : ''}`;
+  if (b === 'shrine') return `Each tier brings better finds in ordinary chests.`;
   if (b === 'hall') {
     const shown = trophies(s), next = TROPHIES[shown];
     return `Each tier displays a trophy, for ${list0(TROPHIES)} sessions.${t && shown < t ? ` ${next - s.log.length} more to the next.` : ''}`;
@@ -130,7 +161,7 @@ export function building(s: Save, b: BuildingId) {
   return `<section><h2>${BUILDING_NAMES[b]}${t ? `, tier ${t} of ${MAX_TIER}` : ''}</h2><p>${effect(s, b)}</p>${costs}${next}${act('leave', 'Back to the hold', 'link')}</section>`;
 }
 
-export const RARITY_NAMES: Record<Rarity, string> = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
+export const RARITY_NAMES: Record<Rarity, string> = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary', boss: 'Boss' };
 const SLOT_NAMES = { head: 'Worn on the head', hand: 'Held', charm: 'Hangs from the belt' };
 
 function effectText(e: Effect): string {
@@ -142,6 +173,7 @@ function effectText(e: Effect): string {
   if (e.make) return `Your hold makes ${Math.round(e.make * 100)}% more.`;
   if (e.days) return `Your hold keeps working ${plural(e.days, 'extra day')} while you're away.`;
   if (e.luck) return `${e.luck === 1 ? 'Slightly better' : e.luck === 2 ? 'Better' : 'Much better'} finds in ordinary chests.`;
+  if (e.hit) return `You hit bosses ${Math.round(e.hit * 100)}% harder.`;
   return 'Swap 3 spare materials for 2, not 2 for 1.';
 }
 
@@ -157,16 +189,16 @@ export function chest(o: Opened, veiled: boolean) {
 
 export function relicsPage(s: Save, chosen: RelicId | null, picture: (id: RelicId) => string) {
   const have = relicIds().filter(id => owns(s, id)).length, r = chosen && relics()[chosen];
-  const detail = !r ? `<h2>${have} of 24 relics</h2><p>${have ? 'Tap one to see what it does. You can equip three.' : 'Every session earns a chest with a relic inside.'}</p>`
+  const detail = !r ? `<h2>${have} of ${relicIds().length} relics</h2><p>${have ? 'Tap one to see what it does. You can equip three.' : 'Every session earns a chest with a relic inside.'}</p>`
     : owns(s, chosen) ? `<div class="week"><h2>${r.name}</h2><button type="button" data-act="toggle">${s.equipped[r.slot] === chosen ? 'Take off' : 'Equip'}</button></div>
       <p><span class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}.</span> ${SLOT_NAMES[r.slot]}. ${effectText(r.effect)}</p>`
-    : `<h2>Not found yet</h2><p><span class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}.</span> ${r.rarity === 'common' ? 'Ordinary chests often hold these.' : r.rarity === 'rare' ? 'Look in ordinary and victory chests.' : 'Victory and royal chests are your best chance.'}</p>`;
+    : `<h2>Not found yet</h2><p><span class="rarity ${r.rarity}">${RARITY_NAMES[r.rarity]}.</span> ${r.rarity === 'boss' ? `${BOSSES.find(x => x.relic === chosen)!.name} is carrying it.` : r.rarity === 'common' ? 'Ordinary chests often hold these.' : r.rarity === 'rare' ? 'Look in ordinary and victory chests.' : 'Victory and royal chests are your best chance.'}</p>`;
   const tiles = relicIds().map(id => {
     const x = relics()[id], mine = owns(s, id), on = s.equipped[x.slot] === id;
     return `<button type="button" class="tile ${x.rarity}${on ? ' on' : ''}" data-relic="${id}" aria-pressed="${id === chosen}"
       aria-label="${mine ? x.name + (on ? ', equipped' : '') : `Undiscovered ${x.rarity} relic`}">${mine ? `<img src="${picture(id)}" alt="">` : '?'}</button>`;
   }).join('');
-  return `<section><div class="detail">${detail}</div><div class="tiles">${tiles}</div>
+  return `<section><div class="detail">${detail}</div><div class="tiles seven">${tiles}</div>
     ${chestsWaiting(s) ? act('open', openLabel(s), 'loot') : ''}</section>`;
 }
 

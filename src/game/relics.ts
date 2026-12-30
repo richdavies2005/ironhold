@@ -1,8 +1,10 @@
+import { bossRelics } from './bosses';
 import { MATERIALS, MATERIAL_FOR, collect, type Material, type Stock } from './hold';
 import { dayKey, weekKey, xpPerGroup, type Group, type Save, type Session } from './rules';
 
-export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary' | 'boss';
 export type Slot = 'head' | 'hand' | 'charm';
+/** What chests can hold. Boss relics only come from bosses. */
 export const RARITIES: Rarity[] = ['common', 'rare', 'epic', 'legendary'];
 export const SLOTS: Slot[] = ['head', 'hand', 'charm'];
 
@@ -17,6 +19,8 @@ export interface Effect {
   luck?: number;
   /** Spare materials given per one received when swapping. */
   swap?: number;
+  /** Extra share of damage to bosses. */
+  hit?: number;
 }
 export interface Relic { name: string; rarity: Rarity; slot: Slot; effect: Effect; /** What a duplicate turns into. */ material: Material }
 
@@ -50,6 +54,13 @@ const list = () => ({
   titan: { name: "Titan's Hammer", rarity: 'legendary', slot: 'hand', effect: { train: all(.35) }, material: 'stone' },
   heart: { name: 'Mountain Heart', rarity: 'legendary', slot: 'charm', effect: { luck: 4 }, material: 'stone' },
   shield: { name: 'Dawn Shield', rarity: 'legendary', slot: 'hand', effect: { days: 4 }, material: 'iron' },
+
+  tusk: { name: "Mossjaw's Tusk", rarity: 'boss', slot: 'charm', effect: { hit: .15 }, material: 'stone' },
+  greatsword: { name: 'Rusted Greatsword', rarity: 'boss', slot: 'hand', effect: { hit: .25 }, material: 'iron' },
+  boarhood: { name: 'Bristle Hood', rarity: 'boss', slot: 'head', effect: { train: { food: .6, stone: .6 } }, material: 'food' },
+  coal: { name: 'Living Coal', rarity: 'boss', slot: 'charm', effect: { make: .2 }, material: 'ember' },
+  mask: { name: 'Pale Mask', rarity: 'boss', slot: 'head', effect: { luck: 5 }, material: 'crystal' },
+  maul: { name: "Winter's Maul", rarity: 'boss', slot: 'hand', effect: { train: all(.4) }, material: 'crystal' },
 } satisfies Record<string, Relic>);
 export type RelicId = keyof ReturnType<typeof list>;
 let cache: Record<RelicId, Relic> | undefined;
@@ -63,7 +74,9 @@ const worn = (s: Save) => SLOTS.flatMap(k => (s.equipped[k] ? [relics()[s.equipp
 export const makeBonus = (s: Save) => worn(s).reduce((n, e) => n + (e.make ?? 0), 0);
 export const extraDays = (s: Save) => worn(s).reduce((n, e) => n + (e.days ?? 0), 0);
 export const swapRate = (s: Save) => Math.min(2, ...worn(s).map(e => e.swap ?? 2));
-const luck = (s: Save) => worn(s).reduce((n, e) => n + (e.luck ?? 0), 0);
+const luck = (s: Save) => worn(s).reduce((n, e) => n + (e.luck ?? 0), 0) + s.hold.tiers.shrine * SHRINE_LUCK;
+export const hitBonus = (s: Save) => worn(s).reduce((n, e) => n + (e.hit ?? 0), 0);
+export const SHRINE_LUCK = .5;
 
 /** Fixed at check-in, so changing relics later never alters past sessions. */
 export function trainingBonus(s: Save, groups: readonly Group[]): Partial<Stock> {
@@ -106,7 +119,7 @@ export function streak(s: Save, now: number): Streak {
 const ODDS: Record<ChestKind, number[]> = { plain: [64, 28, 7, 1], victory: [0, 70, 26, 4], royal: [0, 0, 82, 18] };
 /** Chance that a chest looks for something you don't have yet. */
 const PREFER_NEW = .4;
-export const DUPLICATE_VALUE: Record<Rarity, number> = { common: 20, rare: 35, epic: 60, legendary: 100 };
+export const DUPLICATE_VALUE: Record<Rarity, number> = { common: 20, rare: 35, epic: 60, legendary: 100, boss: 0 };
 
 /** Seeded, so undoing and redoing a check-in can't be used to try for a better chest. */
 export function rng(seed: number, index: number) {
@@ -121,7 +134,7 @@ export function rng(seed: number, index: number) {
 
 export const chestsWaiting = (s: Save) => s.log.length - s.found.length;
 export const nextChest = (s: Save): ChestKind | null => chestKinds(s.log)[s.found.length] ?? null;
-export const owns = (s: Save, id: RelicId) => s.found.includes(id) || s.traded.some(t => t.id === id);
+export const owns = (s: Save, id: RelicId) => s.found.includes(id) || s.traded.some(t => t.id === id) || bossRelics(s.log).includes(id);
 
 export interface Opened { save: Save; relic: RelicId; kind: ChestKind; isNew: boolean }
 export function openChest(s: Save): Opened | null {

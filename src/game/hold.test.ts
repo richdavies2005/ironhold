@@ -29,7 +29,7 @@ describe('materials', () => {
     expect(h.build(top, 'forge', T0)).toBe(top);
   });
   it('every building uses materials that training provides', () => {
-    for (const b of h.BUILDINGS) expect(h.build(train(fresh(), 5), b, T0).hold.tiers[b]).toBe(1);
+    for (const b of h.BUILDINGS) expect(h.offer(train(fresh(), 5), b).kind).toBe('ready');
   });
 });
 
@@ -114,7 +114,7 @@ describe('pacing', () => {
 describe('saves', () => {
   it('brings version 1 saves forward with materials for past sessions', () => {
     const { hold: _, found: _f, equipped: _e, ...old } = train(fresh(), 3), s = parseSave(JSON.stringify({ ...old, version: 1, log: old.log.map(({ target: _t, ...e }) => e) }));
-    expect(s.version).toBe(5);
+    expect(s.version).toBe(6);
     expect(s.log[0].target).toBe(3);
     expect(s.log).toHaveLength(3);
     expect(h.balance(s).iron).toBeGreaterThan(0);

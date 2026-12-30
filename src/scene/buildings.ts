@@ -274,8 +274,34 @@ export function campfire(): Building {
   } };
 }
 
+/** A lookout beside the road. */
+function tower(tier: number): Building {
+  const root = new THREE.Group(), stone = brick(STONE), wood = planks(WOOD), beam = flat('#4b2d1d'), h = 1.5 + tier * .75, glow = new THREE.MeshBasicMaterial({ color: '#ffb13b' });
+  if (tier >= 3) root.add(mesh(loft([{ y: 0, w: 1.15, d: 1.15 }, { y: h, w: .9, d: .9 }], 8), stone), box(.6, 1.1, .1, beam, 0, .55, 1.08));
+  else { for (const x of [-.75, .75]) for (const z of [-.75, .75]) root.add(box(.18, h, .18, beam, x, h / 2, z)); for (const y of [.35, .7]) root.add(box(1.7, .12, .12, beam, 0, h * y, .78), box(.12, .12, 1.7, beam, .78, h * y, 0)); }
+  root.add(box(2.2, .2, 2.2, wood, 0, h, 0));
+  for (const s of [-1, 1]) root.add(box(2.2, .4, .1, wood, 0, h + .3, s * 1.05), box(.1, .4, 2.2, wood, s * 1.05, h + .3, 0));
+  if (tier >= 2) { for (const x of [-.9, .9]) for (const z of [-.9, .9]) root.add(box(.13, 1.4, .13, beam, x, h + .8, z)); root.add(mesh(new THREE.ConeGeometry(1.85, 1.1, 4), roofFor(tier), 0, h + 2, 0).rotateY(Math.PI / 4)); }
+  const fire = mesh(new THREE.ConeGeometry(.24, .6, 5), glow, 0, h + .55, 0); fire.castShadow = false;
+  root.add(fire, cyl(.3, .2, flat('#3c414f'), 0, h + .2, 0, 6));
+  if (tier >= 4) { banner(root, 1.2, 1.1); root.add(mesh(new THREE.OctahedronGeometry(.24, 0), flat('#d9a441'), 0, h + 2.75, 0)); }
+  return { root, animate(t) { fire.scale.y = 1 + Math.sin(t * 11) * .2; } };
+}
+
+/** Standing stones round a pool of light. */
+function shrine(tier: number): Building {
+  const root = new THREE.Group(), stone = brick(STONE), pale = flat('#a9afb5'), glow = new THREE.MeshBasicMaterial({ color: '#7fd4e2' });
+  root.add(cyl(1.6, .16, stone, 0, .08, 0, 10), cyl(.7, .4, pale, 0, .3, 0, 8), cyl(.55, .05, glow, 0, .52, 0, 8));
+  const n = 1 + tier * 2;
+  for (let i = 0; i < n; i++) { const a = Math.PI + (i - (n - 1) / 2) * (tier >= 4 ? .62 : .75), s = mesh(loft([{ y: 0, w: .3, d: .22 }, { y: 1.3 + (i % 2) * .4, w: .22, d: .16 }, { y: 1.6 + (i % 2) * .4, w: .08, d: .08 }], 5), pale, Math.sin(a) * 1.35, 0, Math.cos(a) * 1.35); s.rotation.y = a; root.add(s, box(.1, .3, .05, glow, Math.sin(a) * 1.13, .95, Math.cos(a) * 1.13).rotateY(a)); }
+  const star = mesh(new THREE.OctahedronGeometry(.2 + tier * .07, 0), glow, 0, 1.4, 0); star.castShadow = false; root.add(star);
+  if (tier >= 3) for (const s of [-1, 1]) root.add(cyl(.1, .5, flat('#d9a441'), s * 1.25, .3, .95, 5), mesh(new THREE.ConeGeometry(.12, .32, 5), new THREE.MeshBasicMaterial({ color: '#ffd467' }), s * 1.25, .7, .95));
+  if (tier >= 4) { const r = mesh(new THREE.TorusGeometry(.75, .07, 4, 12), flat('#d9a441', { emissive: '#4a3006' }), 0, 1.4, 0); root.add(r); }
+  return { root, animate(t) { star.position.y = 1.4 + Math.sin(t * 1.4) * .12; star.rotation.y = t; } };
+}
+
 export function makeBuilding(id: BuildingId, tier: number, trophyCount: number): Building {
   if (tier === 0) return id === 'walls' ? { root: new THREE.Group(), animate: still } : plot();
   if (id === 'hall') return hall(tier, trophyCount);
-  return { forge, lumber, quarry, kitchen, walls }[id](tier);
+  return { forge, lumber, quarry, kitchen, walls, tower, shrine }[id](tier);
 }

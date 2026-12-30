@@ -56,6 +56,13 @@ const BUILD: Record<RelicId, () => THREE.Object3D[]> = {
   scales: () => [box(.07, .62, .07, m('gold'), 0, -.02), box(.8, .06, .06, m('gold'), 0, .24), ...both(s => box(.025, .3, .025, m('dark'), s * .37, .08)), ...both(s => cyl(.08, .19, .09, m('gold'), s * .37, -.1)), cyl(.2, .1, .08, m('gold'), 0, -.36), gem(.08, lit('#7fd4e2'), 0, .34)],
   hourglass: () => [cyl(.23, .23, .07, m('gold'), 0, .16, 0, 8), cyl(.23, .23, .07, m('gold'), 0, -.44, 0, 8), cyl(.04, .19, .27, m('crystal', '#1c5a6b'), 0, 0), cyl(.19, .04, .27, m('straw', '#6b4a10'), 0, -.28), ...both(s => box(.04, .56, .04, m('gold'), s * .2, -.14))],
   heart: () => [cord(), mesh(new THREE.DodecahedronGeometry(.27, 0), m('stone'), 0, -.16), gem(.2, lit('#ff5a3c'), 0, -.15, .14), box(.05, .2, .05, lit('#ffb13b'), .15, -.02, .16), box(.18, .05, .05, lit('#ffb13b'), -.13, -.27, .15)],
+
+  tusk: () => [cord(), horn([[-.2, .02, 0], [-.12, -.3, 0], [.1, -.5, 0], [.34, -.5, 0]], .12, m('bone')), cyl(.13, .13, .12, m('gold'), -.2, .05)],
+  coal: () => [cord(), mesh(new THREE.DodecahedronGeometry(.27, 0), m('soot'), 0, -.16), gem(.19, lit('#ff7a2a'), .04, -.13, .15), gem(.1, lit('#ffd467'), -.1, -.26, .2), mesh(new THREE.ConeGeometry(.07, .22, 4), lit('#ff7a2a'), .02, .12)],
+  greatsword: () => [cyl(.05, .05, .6, m('leather'), 0, 0), gem(.1, m('gold'), 0, -.34), box(.74, .1, .13, m('gold'), 0, .34), box(.27, 1.75, .07, flat('#9c6a42'), 0, 1.25), box(.09, 1.6, .09, m('iron'), 0, 1.2), mesh(new THREE.ConeGeometry(.14, .3, 4), flat('#9c6a42'), 0, 2.27)],
+  maul: () => [cyl(.07, .07, 1.9, m('wood'), 0, .15), turned(mesh(loft([{ y: -.55, w: .27, d: .27 }, { y: 0, w: .36, d: .36 }, { y: .55, w: .27, d: .27 }], 6), m('crystal', '#1c5a6b'), 0, 1.15), 0, 0, Math.PI / 2), ...[-.3, 0, .3].map(x => mesh(new THREE.ConeGeometry(.09, .34, 4), lit('#e2fbff'), x, 1.55, 0)), box(.2, .16, .2, m('gold'), 0, .72)],
+  boarhood: () => [cap(flat('#64442e'), 1.1), band(flat('#432c20'), .68, .1), ...both(s => horn([[s * .4, .7, .16], [s * .62, .62, .34], [s * .66, .86, .44]], .08, m('bone'))), ...both(s => mesh(new THREE.ConeGeometry(.13, .34, 4), flat('#86603f'), s * .32, 1.1, .02)), ...[0, 1, 2, 3].map(i => mesh(new THREE.ConeGeometry(.07, .3, 4), flat('#241812'), 0, 1.2 - i * .06, .14 - i * .15))],
+  mask: () => [mesh(loft([{ y: .3, w: .2, d: .08, z: .4 }, { y: .6, w: .44, d: .12, z: .34 }, { y: .9, w: .36, d: .15, z: .27 }], 8), m('bone')), ...both(s => box(.15, .12, .05, lit('#9ff0ff'), s * .18, .6, .47)), ...both(s => horn([[s * .22, .9, .25], [s * .42, 1.2, .2], [s * .72, 1.42, .25]], .07, m('bone'))), ...both(s => horn([[s * .42, 1.2, .2], [s * .36, 1.55, .22]], .05, m('bone')))],
 };
 export function relicModel(id: RelicId): THREE.Group {
   const g = new THREE.Group();

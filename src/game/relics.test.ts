@@ -12,10 +12,11 @@ const openAll = (s: Save) => { for (let o; (o = q.openChest(s));) s = o.save; re
 const wearing = (s: Save, ...ids: q.RelicId[]): Save => ({ ...s, equipped: ids.reduce((e, id) => ({ ...e, [q.relics()[id].slot]: id }), s.equipped) });
 
 describe('the collection', () => {
-  it('has 24 relics, each doing something', () => {
-    expect(q.relicIds()).toHaveLength(24);
+  it('has 24 relics in chests and 6 from bosses, each doing something', () => {
+    expect(q.relicIds()).toHaveLength(30);
+    expect(q.relicIds().filter(id => q.RARITIES.includes(q.relics()[id].rarity))).toHaveLength(24);
     for (const id of q.relicIds()) expect(Object.keys(q.relics()[id].effect)).toHaveLength(1);
-    expect(new Set(q.relicIds().map(id => q.relics()[id].name)).size).toBe(24);
+    expect(new Set(q.relicIds().map(id => q.relics()[id].name)).size).toBe(30);
   });
 });
 

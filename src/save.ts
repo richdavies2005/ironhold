@@ -1,4 +1,5 @@
 import { BUILDINGS, MATERIALS, MAX_TIER, emptyHold, type Hold } from './game/hold';
+import { bossRelics } from './game/bosses';
 import { RELIC_PRICE, decorIds, type DecorPurchase, type Trade } from './game/trade';
 import { LOOKS, LOOK_SLOTS, hasLook, lookIds, plainLooks, type Purchase } from './game/looks';
 import { SLOTS, nothingEquipped, relicIds, relics, type Equipped, type RelicId, type Slot } from './game/relics';
@@ -11,31 +12,33 @@ export function parseSave(text: string): Save {
   let d: any;
   try { d = JSON.parse(text); } catch { throw new BadSave("That file isn't an Ironhold backup."); }
   if (typeof d !== 'object' || d === null || !('version' in d) || !Array.isArray(d.log)) throw new BadSave("That file isn't an Ironhold backup.");
-  if (typeof d.version === 'number' && d.version > 5) throw new BadSave('That backup is from a newer version of Ironhold. Update the game first.');
+  if (typeof d.version === 'number' && d.version > 6) throw new BadSave('That backup is from a newer version of Ironhold. Update the game first.');
   const damaged = () => new BadSave('That backup is damaged, so nothing was changed.');
   const time = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (![1, 2, 3, 4, 5].includes(d.version) || !['bram', 'tuck'].includes(d.hero) || !Number.isInteger(d.target) || d.target < 1 || d.target > 7
+  if (![1, 2, 3, 4, 5, 6].includes(d.version) || !['bram', 'tuck'].includes(d.hero) || !Number.isInteger(d.target) || d.target < 1 || d.target > 7
     || !time(d.createdAt) || !(d.backedUpAt === null || time(d.backedUpAt))) throw damaged();
   const days = new Set<string>();
   const log = d.log.map((e: any): Session => {
     const ok = e && time(e.t) && typeof e.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(e.day) && !Number.isNaN(Date.parse(e.day))
       && !days.has(e.day) && Array.isArray(e.groups) && e.groups.length > 0 && e.groups.every((g: Group) => GROUPS.includes(g))
       && (d.version < 3 || (Number.isInteger(e.target) && e.target >= 1 && e.target <= 7 && (e.bonus === undefined
-        || (e.bonus && Object.entries(e.bonus).every(([m, n]) => (MATERIALS as readonly string[]).includes(m) && time(n) && n > 0)))));
+        || (e.bonus && Object.entries(e.bonus).every(([m, n]) => (MATERIALS as readonly string[]).includes(m) && time(n) && n > 0)))))
+      && (e.hit === undefined || (time(e.hit) && e.hit > 0));
     if (!ok) throw damaged();
     days.add(e.day);
     const out: Session = { t: e.t, day: e.day, groups: GROUPS.filter(g => e.groups.includes(g)), target: e.target ?? d.target };
     if (e.bonus) out.bonus = { ...e.bonus };
+    if (e.hit) out.hit = e.hit;
     return out;
   });
   // Version 1 saves are from before the hold existed.
   let hold: Hold = emptyHold();
   if (d.version >= 2) {
     const h = d.hold;
-    if (!h || !time(h.collectedAt) || !BUILDINGS.every(b => Number.isInteger(h.tiers?.[b]) && h.tiers[b] >= 0 && h.tiers[b] <= MAX_TIER)
+    if (!h || !time(h.collectedAt) || !BUILDINGS.every(b => (d.version < 6 && (b === 'tower' || b === 'shrine')) || Number.isInteger(h.tiers?.[b]) && h.tiers[b] >= 0 && h.tiers[b] <= MAX_TIER)
       || !MATERIALS.every(m => time(h.extra?.[m]))) throw damaged();
     hold = { collectedAt: h.collectedAt, tiers: { ...hold.tiers }, extra: { ...hold.extra } };
-    for (const b of BUILDINGS) hold.tiers[b] = h.tiers[b];
+    for (const b of BUILDINGS) hold.tiers[b] = h.tiers[b] ?? 0;
     for (const m of MATERIALS) hold.extra[m] = h.extra[m];
   }
   // Before version 3 there were no relics, so every past session has a chest waiting.
@@ -60,12 +63,12 @@ export function parseSave(text: string): Save {
     for (const k of SLOTS) {
       const id: RelicId | null = d.equipped[k];
       if (id === null) continue;
-      if (!(found.includes(id) || traded.some(t => t.id === id)) || relics()[id].slot !== k) throw damaged();
+      if (!(found.includes(id) || traded.some(t => t.id === id) || bossRelics(log).includes(id)) || relics()[id].slot !== k) throw damaged();
       equipped[k] = id;
     }
   }
   // The shop arrived in version 4.
-  const save: Save = { version: 5, hero: d.hero, target: d.target, createdAt: d.createdAt, backedUpAt: d.backedUpAt, log, hold, found, equipped,
+  const save: Save = { version: 6, hero: d.hero, target: d.target, createdAt: d.createdAt, backedUpAt: d.backedUpAt, log, hold, found, equipped,
     bought: [], looks: plainLooks(), hidden: [],
     traded, decor, packed: decorIds.filter(id => d.packed?.includes(id) && decor.some(p => p.id === id)) };
   if (d.version < 4) return save;
