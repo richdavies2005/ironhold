@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { isHuman, type HeroKind, type Sex, type Who } from '../game/heroes';
 import { box, flat, loft, mesh, painted } from './lowpoly';
-import { cyl, horn, turned } from './relicmodels';
+import { cyl, horn, ring, turned } from './relicmodels';
 
 export interface Skin {
   /** Dark to light. */ ramp: string[]; hair: string; dark: string; kilt: [string, string, string]; belt: string; boot: string;
@@ -14,6 +14,8 @@ const SKINS: Record<HeroKind, Skin & { /** Changes for the female version. */ fe
   oren: { ...WARM, ramp: ['#1f0f0c', '#3a1d15', '#5b3021', '#7c4630', '#a06344', '#c78a62'], hair: '#241a20', dark: '#120c12', kilt: ['#1f6f74', '#123f4a', '#f0c25a'] },
   jun: { ...WARM, ramp: ['#4d2a1c', '#83502f', '#b57a4a', '#d9a26c', '#efc492', '#fce3ba'], hair: '#1f1d29', dark: '#100f17', kilt: ['#2c3a72', '#1a2148', '#d9dfe6'] },
   soren: { ...WARM, ramp: ['#5a2c26', '#94533f', '#c5805f', '#e5a983', '#f6cda8', '#ffe8cf'], hair: '#dfb04e', dark: '#a8742a', kilt: ['#3f6f9a', '#26476b', '#f6ead2'] },
+  duo: { ...WARM, ramp: ['#5f332a', '#9c6250', '#cd9279', '#ebba9f', '#f9dac5', '#fff0e4'], hair: '#5d412b', dark: '#3b2719', kilt: ['#5a6b3a', '#38451f', '#f0c25a'],
+    female: { hair: '#70402a', dark: '#472415' } },
   tuck: { ...DARK, hand: 1, ramp: ['#1d1f2a', '#343846', '#525869', '#747b8a', '#9aa1ab', '#c9cdd0'], hair: '#1b1c26', dark: '#1b1c26', kilt: ['#2f5d43', '#173a31', '#e0b64c'],
     female: { kilt: ['#7a4a86', '#4a2a58', '#e0b64c'] } },
   burl: { ...DARK, hand: 1, belly: .16, ramp: ['#24130d', '#432519', '#653a25', '#875234', '#ab734a', '#d3a274'], hair: '#432519', dark: '#24130d', kilt: ['#b0552a', '#6e2f1a', '#f0d08a'],
@@ -53,11 +55,12 @@ const scalp = (m: THREE.Material, bare: boolean, nape = .1) => [
   mesh(loft([{ y: nape, w: .27, d: .16, z: -.2 }, { y: .5, w: .37, d: .27, z: -.13 }, { y: .74, w: .375, d: .3, z: -.1 }], 9), m),
   ...(bare ? [mesh(loft([{ y: .7, w: .38, d: .37, z: -.02 }, { y: .88, w: .37, d: .37, z: -.03 }, { y: 1.02, w: .25, d: .26, z: -.05 }, { y: 1.06, w: .1, d: .1, z: -.05 }], 9), m)] : [])];
 
-function human(kind: HeroKind, sex: Sex, skin: Skin, bare: boolean): THREE.Object3D[] {
+function human(kind: HeroKind, sex: Sex, skin: Skin, bare: boolean, plain: boolean): THREE.Object3D[] {
   const hair = flat(skin.hair), dark = flat(skin.dark), female = sex === 'female', o: THREE.Object3D[] = [];
-  const face = painted(skin.ramp, (x, y, front) => {
+  const face = painted(skin.ramp, (x, y, front, px, py) => {
     const ax = Math.abs(x);
     if (front) {
+      if (kind === 'duo' && female && y > .32 && y < .45 && ax > .3 && ax < .62) return (px * 5 + py * 3) % 7 === 0 ? '#c98468' : '#f3b5a2';
       if (y > (female ? .64 : .62) && y < .7 && ax > .14 && ax < .62) return skin.dark;
       if (y > .46 && y < .51 && ax > .2 && ax < .56) return female ? .5 : .3;
     }
@@ -66,11 +69,19 @@ function human(kind: HeroKind, sex: Sex, skin: Skin, bare: boolean): THREE.Objec
   o.push(mesh(loft(female
     ? [{ y: .02, w: .15, d: .18, z: .03 }, { y: .16, w: .26, d: .27, z: .01 }, { y: .5, w: .34, d: .33 }, { y: .78, w: .34, d: .34 }, { y: .95, w: .22, d: .24 }]
     : [{ y: 0, w: .22, d: .22 }, { y: .16, w: .31, d: .3 }, { y: .5, w: .35, d: .34 }, { y: .78, w: .34, d: .34 }, { y: .95, w: .22, d: .24 }]), face));
-  const iris = flat({ oren: '#3a1d15', jun: '#2a1a14', soren: '#2f658a' }[kind as string] ?? (female ? '#2f5d43' : '#1b2a3a'));
+  const iris = flat({ oren: '#3a1d15', jun: '#2a1a14', soren: '#2f658a', duo: '#5f8a9c' }[kind as string] ?? (female ? '#2f5d43' : '#1b2a3a'));
   o.push(...both(s => box(.13, .085, .04, flat('#f4ead6'), s * .145, .54, .315)), ...both(s => box(.06, .085, .04, iris, s * .145, .54, .33)));
   o.push(female ? box(.085, .15, .1, flat(skin.ramp[4]), 0, .42, .35) : box(.11, .2, .14, flat(skin.ramp[4]), 0, .42, .37));
   o.push(...both(s => box(.09, .17, .1, flat(skin.ramp[3]), s * .37, .46, 0)));
   if (female) o.push(...lashes(.145, .6, .325), box(.15, .04, .05, flat('#a8483f'), 0, .24, .3), ...both(s => ico(.04, flat(GOLD), s * .41, .34, .02)));
+
+  if (kind === 'duo') {
+    if (!female) o.push(box(.17, .035, .05, flat('#b9685a'), 0, .22, .31));
+    o.push(...both(s => turned(box(.05, .03, .05, flat(female ? '#a8483f' : '#b9685a'), s * .095, female ? .25 : .232, .295), 0, 0, s * .6)));
+    const wire = flat('#23222b');
+    if (!female && !plain) o.push(...[...both(s => { const r = ring(.125, .017, wire, s * .15, .53, .385); r.scale.y = .92; return r; }), box(.07, .022, .03, wire, 0, .56, .4), ...both(s => box(.022, .025, .36, wire, s * .335, .56, .2))].map(m => { m.castShadow = false; return m; }));
+    if (female) o.push(...(plain ? [] : [ring(.036, .012, flat('#ffd98a', { emissive: '#6b4a10' }), -.055, .35, .4)]), ...both(s => ico(.045, flat('#b8322c'), s * .41, .26, .02)));
+  }
 
   // Beards
   const tache = (w: number, drop: number) => both(s => turned(box(w, .08, .1, dark, s * w * .5, .3, .39), 0, 0, -s * drop));
@@ -102,6 +113,20 @@ function human(kind: HeroKind, sex: Sex, skin: Skin, bare: boolean): THREE.Objec
     o.push(...scalp(hair, bare, .25));
     if (female) o.push(...both(s => mesh(loft([{ y: .08, w: .05, d: .07 }, { y: .72, w: .07, d: .13 }], 5), hair, s * .36, 0, .13)), ...(bare ? [box(.44, .1, .07, hair, 0, .74, .34)] : []));
     if (bare) o.push(ico(female ? .2 : .15, hair, 0, 1.17, -.1), cyl(.11, .13, .07, flat(female ? '#c0392b' : '#d9dfe6'), 0, 1.05, -.08), ...(female ? both(s => turned(cyl(.02, .02, .62, flat(GOLD), 0, 1.2, -.1, 4), 0, 0, s * .95)) : []));
+  }
+  if (kind === 'duo') {
+    o.push(...scalp(hair, bare && !female, female ? -.35 : .3));
+    const lock = (x: number, y: number, z: number, h: number, w: number, lean: number, m = hair) => turned(mesh(loft([{ y: -h, w: w * .25, d: .03 }, { y: -h * .5, w, d: .055 }, { y: .05, w: w * .8, d: .06 }], 6), m, x, y, z), -.1, 0, lean);
+    if (female) {
+      // Half up, with the rest loose over both shoulders.
+      o.push(...both(s => mesh(loft([{ y: -.62, w: .04, d: .04, x: s * .06, z: .3 }, { y: -.36, w: .1, d: .09, x: s * .06, z: .19 }, { y: .1, w: .1, d: .13, x: s * .02, z: 0 }, { y: .74, w: .06, d: .17, x: -s * .03, z: 0 }], 7), hair, s * .37, 0, 0)),
+        ...both(s => mesh(loft([{ y: -.5, w: .03, d: .03, z: .12 }, { y: -.1, w: .06, d: .07 }, { y: .6, w: .05, d: .08 }], 5), dark, s * .44, 0, -.12)));
+      if (bare) o.push(mesh(loft([{ y: .72, w: .375, d: .29, z: -.1 }, { y: .84, w: .37, d: .33, z: -.06 }, { y: .95, w: .3, d: .32, z: -.05 }, { y: 1.04, w: .13, d: .18, z: -.07 }], 10), painted([skin.dark, skin.hair], (x, y, front) => (front && Math.abs(x) < .07) || y > .9 ? 0 : 1, 48, 16)), ico(.13, dark, 0, .93, -.38), ico(.1, hair, 0, .78, -.44));
+    } else {
+      // A tousled fringe, swept to one side.
+      o.push(...[-.27, -.15, -.03, .1, .22, .31].map((x, i) => lock(x, .86, .35 - Math.abs(x) * .28, [.17, .23, .27, .24, .18, .2][i], .085, .32 + i * .04, i % 2 ? dark : hair)));
+      if (bare) o.push(...[[-.2, 1.02, .1], [.02, 1.08, .14], [.22, 1.03, .06], [-.08, 1.07, -.1], [.14, 1.07, -.14], [-.26, .95, -.12], [.3, .92, -.08]].map(([x, y, z], i) => turned(ico(.13, i % 3 === 1 ? dark : hair, x, y, z), i, i * 2, i)));
+    }
   }
   if (kind === 'soren') {
     o.push(...scalp(hair, bare, female ? -.3 : -.1), ...both(s => mesh(loft([{ y: female ? 0 : .1, w: .06, d: .12 }, { y: .4, w: .1, d: .17 }, { y: .78, w: .05, d: .15 }], 6), hair, s * .37, 0, -.04)));
@@ -206,9 +231,10 @@ function creature(kind: HeroKind, sex: Sex, skin: Skin, bare: boolean, horned: b
   return o;
 }
 
-export function headModel(who: Who, skin: Skin, bare = true, horned = false): THREE.Group {
+/** `plain` leaves off a character's own glasses or nose ring, to make way for something worn there. */
+export function headModel(who: Who, skin: Skin, bare = true, horned = false, plain = false): THREE.Group {
   const g = new THREE.Group(), { hero, sex } = who;
-  g.add(...(isHuman(hero) ? human(hero, sex, skin, bare) : hero === 'tuck' ? badger(skin) : creature(hero, sex, skin, bare, horned)));
+  g.add(...(isHuman(hero) ? human(hero, sex, skin, bare, plain) : hero === 'tuck' ? badger(skin) : creature(hero, sex, skin, bare, horned)));
   if (sex === 'female' && !isHuman(hero)) { const f = FACE(hero); g.add(...lashes(f.x, f.y + .07, f.z - .035)); }
   return g;
 }

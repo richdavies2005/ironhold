@@ -8,10 +8,10 @@ const T0 = new Date(2026, 5, 1, 12).getTime();
 const all = heroIds.flatMap(hero => SEXES.map(sex => ({ hero, sex })));
 
 describe('characters', () => {
-  it('has four humans and eight others, each male and female with a name of their own', () => {
-    expect(heroIds.filter(isHuman)).toHaveLength(4);
-    expect(heroIds).toHaveLength(12);
-    expect(new Set(all.map(nameOf)).size).toBe(24);
+  it('has five humans and eight others, each male and female with a name of their own', () => {
+    expect(heroIds.filter(isHuman)).toHaveLength(5);
+    expect(heroIds).toHaveLength(13);
+    expect(new Set(all.map(nameOf)).size).toBe(26);
     expect(all.every(w => speciesOf(w))).toBe(true);
   });
   it('gives every character four colours to buy, and train the same', () => {

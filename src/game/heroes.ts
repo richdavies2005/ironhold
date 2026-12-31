@@ -4,6 +4,7 @@ const LIST = {
   oren: { male: 'Oren', female: 'Zuri', species: 'human' },
   jun: { male: 'Jun', female: 'Mei', species: 'human' },
   soren: { male: 'Soren', female: 'Astrid', species: 'human' },
+  duo: { male: 'Rowan', female: 'Maeve', species: 'human' },
   tuck: { male: 'Tuck', female: 'Tansy', species: 'badger' },
   burl: { male: 'Burl', female: 'Hazel', species: 'bear' },
   fenn: { male: 'Fenn', female: 'Sable', species: 'wolf' },

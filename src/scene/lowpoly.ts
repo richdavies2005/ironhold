@@ -3,8 +3,8 @@ import * as THREE from 'three';
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
-/** One cross-section of a lofted shape. `f` pushes only the front (+z) half out. */
-export interface Ring { y: number; w: number; d: number; f?: number; x?: number; z?: number }
+/** One cross-section of a lofted shape. `f` pushes only the front (+z) half out, and `b` only the back. */
+export interface Ring { y: number; w: number; d: number; f?: number; b?: number; x?: number; z?: number }
 
 /** Faceted solid through a stack of rings, listed bottom to top. The front faces +z at u = 0.5. */
 export function loft(rings: Ring[], segs = 10): THREE.BufferGeometry {
@@ -12,7 +12,7 @@ export function loft(rings: Ring[], segs = 10): THREE.BufferGeometry {
   const y0 = rings[0].y, y1 = rings[rings.length - 1].y;
   const at = (r: Ring, i: number) => {
     const a = (i / segs - 0.5) * Math.PI * 2, c = Math.cos(a);
-    return [(r.x ?? 0) + Math.sin(a) * r.w, r.y, (r.z ?? 0) + c * (r.d + (c > 0 ? r.f ?? 0 : 0))];
+    return [(r.x ?? 0) + Math.sin(a) * r.w, r.y, (r.z ?? 0) + c * (r.d + (c > 0 ? r.f ?? 0 : r.b ?? 0))];
   };
   const put = (p: number[], u: number, v: number) => { pos.push(...p); uv.push(u, v); };
   const v = (r: Ring) => (r.y - y0) / (y1 - y0);

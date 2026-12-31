@@ -17,7 +17,7 @@ const toggle = (key: string, value: string | number, label: string, on: boolean)
 const act = (name: string, label: string, cls = '') => `<button type="button" data-act="${name}" class="${cls}">${label}</button>`;
 type Portrait = (w: Who) => string;
 const heroPicker = (w: Who, portrait: Portrait) => `<div class="row" role="group" aria-label="Male or female">${SEXES.map(x => toggle('sex', x, x === 'male' ? 'Male' : 'Female', x === w.sex)).join('')}</div>
-  <div class="tiles" role="group" aria-label="Character">${heroIds.map(hero => { const t = { hero, sex: w.sex }; return `<button type="button" class="tile look" data-hero="${hero}" aria-pressed="${hero === w.hero}" aria-label="${nameOf(t)}, ${speciesOf(t)}"><img src="${portrait(t)}" alt=""></button>`; }).join('')}</div>`;
+  <div class="tiles seven" role="group" aria-label="Character">${heroIds.map(hero => { const t = { hero, sex: w.sex }; return `<button type="button" class="tile look" data-hero="${hero}" aria-pressed="${hero === w.hero}" aria-label="${nameOf(t)}, ${speciesOf(t)}"><img src="${portrait(t)}" alt=""></button>`; }).join('')}</div>`;
 export const character = (s: Save, portrait: Portrait) => `<section>
   <div class="week" aria-live="polite"><h2>${nameOf(s)}</h2><span class="price">${capital(speciesOf(s))}</span></div>
   ${heroPicker(s, portrait)}

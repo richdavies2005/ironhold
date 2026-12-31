@@ -83,7 +83,16 @@ export function buildHero(who: Who, p: Physique, gear: Equipped, looks: Looks = 
   ], 14), painted(skin.ramp, torsoPaint(p, skin.belly, female ? [skin.kilt[1], skin.kilt[0]] : undefined), 128, 80)));
 
   const bare = !(gear.head && COVERS_HAIR.has(gear.head)) && !(looks.hat && COVERS_HAIR_TOO.has(looks.hat));
-  const head = headModel(who, skin, bare, gear.head === 'rams' || gear.head === 'antlers' || gear.head === 'boarhood' || gear.head === 'mask');
+  if (female) {
+    // Part of the training top, which is painted on the chest behind it.
+    const r = .235 + .03 * chest, z = .32 + .16 * back + bust + (.24 - bust) * chest;
+    for (const s of [-1, 1]) {
+      const m = mesh(new THREE.IcosahedronGeometry(r, 1), painted([skin.kilt[1], skin.kilt[0]], (_x, y) => (y < .3 ? skin.kilt[1] : skin.kilt[0]), 16, 16), s * (r * .9 + .03 * back), 3.96, z - r * .36);
+      m.scale.set(1.08, 1, .95); upper.add(m);
+    }
+  }
+  const head = headModel(who, skin, bare, gear.head === 'rams' || gear.head === 'antlers' || gear.head === 'boarhood' || gear.head === 'mask',
+    gear.head === 'owl' || gear.head === 'mask' || (!!looks.face && looks.face !== 'paint' && (looks.face === 'nosering') === female));
   if (looks.hat) head.add(hatModel(looks.hat));
   if (looks.face) head.add(faceModel(looks.face, kind));
   if (gear.head) head.add(relicModel(gear.head));
@@ -133,11 +142,11 @@ export function buildHero(who: Who, p: Physique, gear: Equipped, looks: Looks = 
   }
 
   const weave = weaveOf(looks.outfit) ?? check(...skin.kilt);
-  const hem = Math.max(.6, mix(.23, .34, legs) + mix(.17, .37, legs) + .1), waist = mix(.45, .58, core) * (female ? .95 : 1);
+  const hem = Math.max(.6, mix(.23, .34, legs) + mix(.17, .37, legs) + .1) * (female ? 1.04 : 1), waist = mix(.45, .58, core) * (female ? .92 : 1), seat = female ? .17 + .05 * legs : 0;
   if (looks.outfit === 'trousers') {
-    root.add(mesh(loft([{ y: 2.02, w: hem * .8, d: hem * .6 }, { y: 2.3, w: hem * .93, d: hem * .72 }, { y: 2.68, w: waist, d: waist * .72 }], 14), painted(LEATHER, (x, y) => .5 + .2 * y - .15 * Math.abs(x), 64, 24)));
+    root.add(mesh(loft([...(female ? [{ y: 1.8, w: hem * .84, d: hem * .56 }, { y: 2.02, w: hem * .89, d: hem * .64, b: seat * .85 }] : [{ y: 2.02, w: hem * .8, d: hem * .6 }]), { y: 2.3, w: hem * .93, d: hem * .72, b: seat }, { y: 2.68, w: waist, d: waist * .72 }], 14), painted(LEATHER, (x, y) => .5 + .2 * y - .15 * Math.abs(x), 64, 24)));
   } else {
-    root.add(mesh(loft([{ y: 1.62, w: hem, d: hem * .74 }, { y: 2.2, w: hem * .96, d: hem * .72 }, { y: 2.68, w: waist, d: waist * .72 }], 14),
+    root.add(mesh(loft([{ y: 1.62, w: hem, d: hem * .74, b: seat * .45 }, ...(female ? [{ y: 1.95, w: hem, d: hem * .73, b: seat * .85 }] : []), { y: 2.2, w: hem * .96, d: hem * .72, b: seat }, ...(female ? [{ y: 2.42, w: hem * .86, d: hem * .66, b: seat * .72 }] : []), { y: 2.68, w: waist, d: waist * .72 }], 14),
       painted(['#000'], (_x, _y, _f, px, py) => weave(px, py), 128, 48)));
     if (looks.outfit === 'furkilt') root.add(furTrim(1.66, hem * .98));
   }
@@ -151,13 +160,13 @@ export function buildHero(who: Who, p: Physique, gear: Equipped, looks: Looks = 
   }
 
   const tail = looks.back === 'cloak' || looks.back === 'mantle' ? null : tailModel(kind, skin);
-  if (tail) root.add(tail);
+  if (tail) { tail.position.z -= seat; root.add(tail); }
 
   // Whatever is worn on the back takes the place of the travelling gear.
   if (cardio > .33 && !['cape', 'cloak', 'mantle'].includes(looks.back ?? '')) {
     const cloth = flat(skin.kilt[0]), nw = fit.neck;
     upper.add(mesh(loft([{ y: 4.66, w: nw + .12, d: nw + .1 }, { y: 4.84, w: nw + .08, d: nw + .06 }], 9), cloth));
-    const end = box(.2, .62, .08, cloth, -.42, 4.38, .4 + .2 * back + .16 * chest); end.rotation.set(-.12, 0, -.15); upper.add(end);
+    const end = box(.2, .62, .08, cloth, -.42, 4.38, .34 + .2 * back + .14 * chest + (female ? .06 : 0)); end.rotation.set(-.34, 0, -.15); upper.add(end);
   }
   if (cardio > .6 && !looks.back) {
     const z = -(.52 + .2 * back), roll = mesh(new THREE.CylinderGeometry(.22, .22, 1.5, 8), flat('#a88a5a'), 0, 4.3, z);
